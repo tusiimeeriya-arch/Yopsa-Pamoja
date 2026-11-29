@@ -70,14 +70,38 @@ fi
 # 5. Backup freshness: newest daily object must be under 26 hours old.
 bucket="$(sed -n 's/^BACKUP_S3_BUCKET=//p' "$ENV_FILE" | tail -1)"
 if [ -n "$bucket" ]; then
-  last="$(compose run --rm -T backup bash -c \
-    "aws --endpoint-url \"\$BACKUP_S3_ENDPOINT\" s3api list-objects-v2 --bucket \"\$BACKUP_S3_BUCKET\" --prefix daily/ --query 'sort_by(Contents,&LastModified)[-1].LastModified' --output text" 2>/dev/null | tail -1)"
-  if [ -z "$last" ] || [ "$last" = "None" ]; then
+  err_file="$(mktemp)"
+  # The BACKUP_S3_* values exist only inside the backup container, so the
+  # AWS_* names the CLI reads are assigned there (single-quoted: they must not
+  # expand in this shell, and they must never appear in the host's process list).
+  out="$(compose run --rm -T backup bash -c '
+    AWS_ACCESS_KEY_ID="$BACKUP_S3_ACCESS_KEY" \
+    AWS_SECRET_ACCESS_KEY="$BACKUP_S3_SECRET_KEY" \
+    AWS_DEFAULT_REGION="$BACKUP_S3_REGION" \
+    AWS_EC2_METADATA_DISABLED=true \
+    aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3api list-objects-v2 \
+      --bucket "$BACKUP_S3_BUCKET" --prefix daily/ \
+      --query "sort_by(Contents,&LastModified)[-1].LastModified" --output text' 2>"$err_file")"
+  rc=$?
+  # compose prints its own progress lines to stderr; the aws error is the rest.
+  err="$(grep -Ev '^ *(Container|Network|Volume|Image) |^ *[0-9a-f]{12} ' "$err_file" 2>/dev/null \
+    | sed '/^[[:space:]]*$/d' | head -1)"
+  rm -f "$err_file"
+  last="$(printf '%s\n' "$out" | tail -1)"
+  if [ "$rc" -ne 0 ]; then
+    # Never include credential values: aws reports "Unable to locate
+    # credentials", never the key itself.
+    alert "cannot list backups: ${err:-aws exited ${rc}}"
+  elif [ -z "$last" ] || [ "$last" = "None" ]; then
     alert "no backup object found in s3://${bucket}/daily/"
   else
     last_epoch="$(date -d "$last" +%s 2>/dev/null || echo 0)"
-    age_h=$(( ( $(date +%s) - last_epoch ) / 3600 ))
-    if [ "$age_h" -gt 26 ]; then alert "newest backup is ${age_h}h old"; else ok "backup ${age_h}h old"; fi
+    if [ "$last_epoch" -eq 0 ]; then
+      alert "cannot parse backup timestamp: ${last}"
+    else
+      age_h=$(( ( $(date +%s) - last_epoch ) / 3600 ))
+      if [ "$age_h" -gt 26 ]; then alert "newest backup is ${age_h}h old"; else ok "backup ${age_h}h old"; fi
+    fi
   fi
 fi
 

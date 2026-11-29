@@ -81,7 +81,7 @@ credential is in its environment (see `server/src/prodGuards.js`).
 |---|---|
 | Provider / plan | Vultr Cloud Compute, `vc2-2c-4gb` (2 vCPU / 4 GB / 80 GB SSD) |
 | Image | Ubuntu 24.04 LTS x64 |
-| Region | `fra` (Frankfurt) — same region as the backup bucket |
+| Region | `fra` (Frankfurt). The backup bucket is a separate Object Storage resource and may be in a different region — see §2.3 |
 | Label / hostname | `pamoja-staging` |
 | Instance IP | read it from the Vultr console; it is the value the DNS record points at |
 | Vultr automatic backups | enabled |
@@ -107,9 +107,27 @@ Yopsa-owned domain (P2).
 
 ### 2.3 Object Storage
 
-One **private** Vultr Object Storage bucket in `fra`, plus an access key /
-secret pair scoped to it. Bucket name suggestion: `pamoja-backups-staging`.
-Nothing is public; the `backup` container reaches it over `egress`.
+One **private** Vultr Object Storage bucket, plus an access key / secret pair
+scoped to it. Bucket name suggestion: `pamoja-backups-staging`. Nothing is
+public; the `backup` container reaches it over `egress`.
+
+`BACKUP_S3_ENDPOINT` and `BACKUP_S3_REGION` must match **where the bucket was
+created**, not where the server runs. They are independent choices:
+
+| Bucket location | `BACKUP_S3_ENDPOINT` | `BACKUP_S3_REGION` |
+|---|---|---|
+| Frankfurt | `https://fra.vultrobjects.com` | `fra` |
+| Amsterdam | `https://ams1.vultrobjects.com` | `ams1` |
+
+The staging bucket is in **Amsterdam (`ams1`)**, while the staging server is in
+`fra`. `deploy/docker-compose.prod.yml` defaults `BACKUP_S3_REGION` to `fra`, so
+set it explicitly in `/opt/pamoja/.env.production` whenever the bucket is
+elsewhere. A region that does not match the endpoint can make the AWS CLI fail
+with a signature/region error, and the monitor then reports a backup problem.
+
+Because the bucket and the server sit in two different, non-Ugandan regions,
+that is a data-residency question for the data-protection/legal review: record
+it in `docs/ASSUMPTIONS.md` (A-042) before go-live.
 
 ### 2.4 Backup key pair (age)
 
@@ -309,7 +327,7 @@ sudo -u pamoja-deploy docker compose --project-name pamoja \
   migrate node src/seed.js
 ```
 
-Expected: `demo seed complete`. It creates 5 demo groups, 14 users and the
+Expected: `demo seed complete`. It creates 5 demo groups, 13 users and the
 associated meetings, payments, receipts, loans and audit rows, all flagged
 `is_demo`. Dates are relative to the day it runs, so the data stays coherent.
 
@@ -379,10 +397,11 @@ Expected: `OK key=s3://…/daily/pamoja-<stamp>.sql.gz.age bytes=… seconds=…
 `monitor: all checks passed`. The first backup is the first real proof that the
 bucket, the keys and the age recipient are right.
 
-### S9 — Restore drill
+### S9 — Restore drill (staging)
 
-Prove a backup can actually be read. The private key is not on the server, so
-copy it in for the drill and remove it immediately afterwards:
+Prove a backup can actually be read. On **staging only**, copy the key in for
+the drill and shred it immediately afterwards. The production drill never puts
+the key on the server; it runs from a separate machine (§P8).
 
 ```sh
 # on your workstation
@@ -400,8 +419,9 @@ shred -u /tmp/pamoja-backup-key.txt
 ```
 
 Expected: a table of live vs restored row counts that match, then
-`PASS restore drill completed in <n>s`. Repeat monthly (production: monthly,
-with the key never left on the box).
+`PASS restore drill completed in <n>s`. Repeat monthly. Production does not use
+this method: the production drill runs from a separate machine (§P8), so the
+age private key never goes on the server at all.
 
 ### S10 — Point an external uptime check at it
 
@@ -465,17 +485,25 @@ national ids, addresses, passwords or tokens. Docker rotates them at 10 MB × 3.
 ```sh
 # backup now
 sudo systemctl start pamoja-backup.service
-# what is in the bucket
+# what is in the bucket — the CLI reads AWS_*, so map them from the
+# BACKUP_S3_* names inside the container (the variables must expand there,
+# hence the single quotes)
 docker compose --project-name pamoja --env-file /opt/pamoja/.env.production \
   -f /opt/pamoja/app/deploy/docker-compose.prod.yml run --rm -T backup \
-  bash -c 'aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 ls "s3://$BACKUP_S3_BUCKET/daily/" | tail -5'
+  bash -c 'AWS_ACCESS_KEY_ID="$BACKUP_S3_ACCESS_KEY" \
+    AWS_SECRET_ACCESS_KEY="$BACKUP_S3_SECRET_KEY" \
+    AWS_DEFAULT_REGION="$BACKUP_S3_REGION" \
+    AWS_EC2_METADATA_DISABLED=true \
+    aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 ls "s3://$BACKUP_S3_BUCKET/daily/" | tail -5'
 ```
 
 Retention: `daily/` 7, `weekly/` 4, `monthly/` 6 (Sundays also copy to
 `weekly/`, the 1st also to `monthly/`). Objects are `pg_dump | gzip | age`;
 without the private key they are unreadable. `backup.sh` alerts to
 `ALERT_WEBHOOK_URL` and exits non-zero on any failure, and refuses a dump
-smaller than 1 KB.
+smaller than 1 KB. Run the restore drill monthly: on the server on staging
+(§S9), from a separate machine on production (§P8), so the age private key
+never touches the production server.
 
 ### Rotate a secret
 
@@ -499,6 +527,7 @@ smaller than 1 KB.
 | `/ready` 503 but `/health` 200 | schema missing or DB unreachable | `docker compose logs postgres`, confirm the `migrate` service completed |
 | certificate not issued | DNS, port 80, rate limit | `docker compose logs caddy`; Let's Encrypt rate-limits repeated failures |
 | disk filling | `df -h`, `docker system df` | rotate images (`docker image prune -f`), check `backup-logs` volume |
+| monitor says `no backup object found` / `cannot list backups` | run the bucket listing by hand (see "Backup and restore") | `Unable to locate credentials` means the `AWS_*` mapping is missing from `scripts/monitor.sh`; a genuinely empty listing means no daily object exists — start `pamoja-backup.service` and read its log |
 | suspected credential leak | which credential | rotate per §"Rotate a secret"; audit chain check: `docker compose exec api node scripts/audit-chain.mjs` |
 | database corruption | newest backup | restore into a new database with `restore-drill.sh`, then swap `DATABASE_URL` |
 
@@ -518,7 +547,39 @@ are deliberate:
 | P5 | First deploy | `FIRST_DEPLOY=1 scripts/deploy.sh`, then `scripts/create-admin.sh`. **No seed step** |
 | P6 | Preflight | `BASE_URL=https://<domain> sh scripts/production-preflight.sh` — must print `production preflight: PASS`: zero demo rows in every table, the seed refuses, the API holds no owner credential, demo tooling 404, health and ready 200 |
 | P7 | Timers | Same units; change `Environment=BASE_URL=…` in `pamoja-monitor.service` to the production domain |
-| P8 | Backups | Same schedule; keep the age private key off-site, and run the restore drill monthly |
+| P8 | Backups | Same schedule; keep the age private key off-site, and run the restore drill monthly from a separate machine (below) |
+
+### P8 — Production restore drill (from a separate machine)
+
+The age private key stays on the operator's workstation. Do not copy it to the
+production server and do not give the workstation the production database
+credential. The drill restores the newest backup into a **local** throwaway
+database instead of comparing against live.
+
+Prerequisites on the workstation: the repo checkout, `aws`, `age`, and a local
+PostgreSQL 16 (`psql`, `createdb`, `dropdb`).
+
+```sh
+# read-only credentials for the production bucket
+export BACKUP_S3_ENDPOINT=<endpoint> BACKUP_S3_BUCKET=pamoja-backups-prod
+export BACKUP_S3_ACCESS_KEY=<key> BACKUP_S3_SECRET_KEY=<secret>
+# the local scratch database the dump is restored into
+export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres PGPASSWORD=<local password>
+export AGE_IDENTITY_FILE="$HOME/pamoja-backup-key.txt"
+
+LIVE_COMPARE=0 sh scripts/restore-drill.sh
+```
+
+`LIVE_COMPARE=0` skips the live row-count comparison (there is no published
+production port and the drill needs no production credential); it proves the
+object downloads, decrypts with the offline key, and restores every expected
+table with data.
+
+Expected: a table of restored row counts, then
+`PASS restore drill completed in <n>s (off-server, live comparison skipped, ...)`.
+Repeat monthly. The strict live-vs-restored comparison stays in the staging
+drill (§S9), which is the only place the key is ever copied to a server, and
+only for the length of the drill.
 
 Do not load member data until P6 passes. The go-live checklist also covers the
 operational steps the schema cannot enforce — changing the bootstrap admin
@@ -538,17 +599,18 @@ Run in this repository's sandbox (Linux, Docker) unless marked otherwise.
 | `caddy validate` / `caddy adapt` on `deploy/Caddyfile` | `Valid configuration`; the demo-guide matcher adapts to a single expression |
 | `nginx -t` on `deploy/web-nginx.conf` | `syntax is ok`, `test is successful` |
 | `sh -n` on every script in `scripts/` | clean |
+| `bash scripts/check-monitor-credentials.sh` (stub `docker`/`aws`, no bucket, no credentials) | `check-monitor-credentials: PASS`; with the `AWS_*` mapping removed it fails with `ALERT cannot list backups: Unable to locate credentials…` instead of a false `no backup object found` |
 | Full stack up (postgres → migrate → api → web → caddy), production env | `migrations complete: 2 applied, 2 total`; `application role password updated`; api `Up (healthy)`; log `"ownerCredentials":"absent","demoTooling":"absent"` |
 | API connects as `pamoja_app` | `pg_stat_activity`: only `pamoja_app` from the API container |
 | `/health`, `/ready` through the edge | `200 ok`, `200 ready` |
 | Demo tooling, `PAMOJA_DEMO_TOOLING` empty | `purge-demo 404`, `system-checks 404`, `demo-guide 404` |
 | Demo tooling, `PAMOJA_DEMO_TOOLING=on` | `demo-guide 401` anonymous, `200` for a signed-in admin with 13 demo accounts; `purge-demo`/`system-checks` still `404` |
 | `scripts/smoke-test.sh` against the edge, both postures | `smoke test: PASS` (TLS check skipped with `SMOKE_ALLOW_HTTP=1`) |
-| Synthetic seed on a production-mode database | one-off override → `demo seed complete`; 5 demo groups, 14 users |
+| Synthetic seed on a production-mode database | one-off override → `demo seed complete`; 5 demo groups, 13 users |
 | `scripts/create-admin.sh` path (`node src/createAdmin.js`) | `Created user …`, `Granted it_admin (Org)`, sign-in 200 |
 | `scripts/production-preflight.sh` mechanics | correctly FAILS a database that holds demo rows; seed refusal, owner-credential absence, health and ready all PASS |
 | TLS certificate issued for the real domain | **NOT VERIFIED HERE** — needs DNS and port 80 on the real server |
-| `harden-server.sh`, systemd timers, Object Storage upload, restore drill | **NOT VERIFIED HERE** — need the real server and the real bucket |
+| `harden-server.sh`, systemd timers, Object Storage upload, restore drill against the real bucket | **NOT VERIFIED HERE** — need the real server and the real bucket; the off-server drill mode was exercised locally against a real age-encrypted dump |
 | Production deploy | **NOT VERIFIED HERE** — not executed in this pass |
 
 ---
