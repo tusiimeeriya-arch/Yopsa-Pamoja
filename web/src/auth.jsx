@@ -9,6 +9,7 @@ export function AuthProvider({ children }) {
   const [roles, setRoles] = useState([]);
   const [nav, setNav] = useState([]);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [idleMessage, setIdleMessage] = useState('');
@@ -20,10 +21,10 @@ export function AuthProvider({ children }) {
   const loadMe = useCallback(async () => {
     try {
       const me = await api('/auth/me');
-      setUser(me.user); setRoles(me.roles || []); setNav(me.nav || []); setIsAdmin(!!me.isAdmin); setDemoMode(!!me.demoMode);
+      setUser(me.user); setRoles(me.roles || []); setNav(me.nav || []); setIsAdmin(!!me.isAdmin); setDemoMode(!!me.demoMode); setMustChangePassword(!!me.user?.mustChangePassword);
       return me.user;
     } catch {
-      setUser(null); setRoles([]); setNav([]); setIsAdmin(false);
+      setUser(null); setRoles([]); setNav([]); setIsAdmin(false); setMustChangePassword(false);
       return null;
     }
   }, []);
@@ -56,7 +57,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const clearAll = () => {
-    setUser(null); setRoles([]); setNav([]); setIsAdmin(false);
+    setUser(null); setRoles([]); setNav([]); setIsAdmin(false); setMustChangePassword(false);
     clearDrafts(user?.id);
   };
 
@@ -69,7 +70,7 @@ export function AuthProvider({ children }) {
   const logout = async () => {
     try { await post('/auth/logout', {}); } catch { /* already gone */ }
     clearDrafts(user?.id);
-    setUser(null); setRoles([]); setNav([]); setIsAdmin(false);
+    setUser(null); setRoles([]); setNav([]); setIsAdmin(false); setMustChangePassword(false);
   };
 
   /**
@@ -108,7 +109,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, roles, nav, isAdmin, demoMode, loading, idleMessage, login, logout, loadMe, runSensitive, splash, splashFade }}>
+    <AuthContext.Provider value={{ user, roles, nav, isAdmin, demoMode, mustChangePassword, loading, idleMessage, login, logout, loadMe, runSensitive, splash, splashFade }}>
       {children}
       {otp?.open && <OtpModal purpose={otp.purpose} devCode={otp.devCode} onSubmit={submitOtp} onCancel={cancelOtp} />}
     </AuthContext.Provider>

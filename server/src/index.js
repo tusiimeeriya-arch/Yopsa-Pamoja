@@ -94,6 +94,17 @@ app.use((req, res, next) => {
   als.run({ userId: req.caller.user.id, res }, () => next());
 });
 
+// A staff account created by an administrator starts with a temporary password
+// (must_change_password = true). Until it is changed, the only authenticated
+// calls allowed are the password change itself, sign-out and the identity
+// lookup the client uses to show the change-password screen.
+const PASSWORD_CHANGE_ALLOWED = new Set(['POST /api/auth/password', 'POST /api/auth/logout', 'GET /api/auth/me']);
+app.use((req, res, next) => {
+  if (!req.caller?.user?.mustChangePassword) return next();
+  if (PASSWORD_CHANGE_ALLOWED.has(`${req.method} ${req.path}`)) return next();
+  return res.status(403).json({ error: { code: 'PASSWORD_CHANGE_REQUIRED', message: 'Set a new password before continuing.' } });
+});
+
 app.use('/api', (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-pamoja-client'] !== 'web') {
     return res.status(403).json({ error: { code: 'CSRF_BLOCKED', message: 'Request rejected.' } });

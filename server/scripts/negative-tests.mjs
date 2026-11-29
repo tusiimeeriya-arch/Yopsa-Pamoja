@@ -23,6 +23,9 @@ const TAG = 'NEG-' + Date.now();
 const STARTED_AT = new Date();
 const results = [];
 const cleanup = [];
+// The staff account created by test 14, reused by test 15 for the first-sign-in
+// password change. Removed by its own cleanup entry at the end of the run.
+let staffAccount = null;
 
 // Every fixture this run creates is either deleted by the id the API returned
 // (cleanup below) or, for the append-only audit log, left in place by design.
@@ -43,11 +46,11 @@ const describe = (r) => `${r.status} ${r.body?.error?.code || ''} ${r.body?.erro
 // cross-group request is either 403 (app check) or 404 (invisible row).
 const refused = (r) => r.status === 403 || r.status === 404;
 
-async function login(email) {
+async function login(email, password = PASSWORD) {
   const res = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-pamoja-client': 'web' },
-    body: JSON.stringify({ email, password: PASSWORD }),
+    body: JSON.stringify({ email, password }),
   });
   const cookies = res.headers.getSetCookie?.() || [];
   const cookie = (cookies[0] || res.headers.get('set-cookie') || '').split(';')[0];
@@ -333,6 +336,77 @@ async function main() {
     (ok ? pass : fail)('app.seed and app.system cannot be enabled over HTTP',
       `query: ${describe(viaQuery)} | header: ${describe(viaHeader)} | body: ${describe(viaBody)} | app session app.seed='${settings.seed}' app.system='${settings.system}' | is_demo flip: ${seedPath}`);
   }
+
+  // 14. Creating a staff user is IT Admin only, needs a fresh step-up, refuses
+  //     a duplicate email and an unknown role, and never records the password.
+  {
+    const email = `${TAG.toLowerCase()}-staff@yopsa.test`;
+    const initialPassword = `${TAG}-Temp#Pass9`;
+    const body = { fullName: 'Test Staff', email, role: 'secretary', scopeType: 'Org', password: initialPassword };
+    // The admin has not confirmed the password yet in this session.
+    const noStepUp = await admin.post('/admin/staff-users', body);
+    await admin.post('/auth/step-up', { password: PASSWORD });
+    const byManager = await manager.post('/admin/staff-users', { ...body, email: `${TAG.toLowerCase()}-mgr@yopsa.test` });
+    const created = await admin.post('/admin/staff-users', body);
+    const userId = created.body?.user?.id || null;
+    if (userId) {
+      staffAccount = { id: userId, email, password: initialPassword };
+      // A real account is never hard-deleted. This test row is flipped to a
+      // demo/test row by the owner (the same path the demo purge uses) and then
+      // removed by its own id, so no record is left behind.
+      cleanup.push([async (db) => {
+        await db.query("SELECT set_config('app.system', 'on', false)");
+        await db.query('UPDATE role_assignments SET is_demo=true WHERE user_id=$1', [userId]);
+        await db.query('UPDATE users SET is_demo=true WHERE id=$1', [userId]);
+        await db.query('DELETE FROM role_assignments WHERE user_id=$1', [userId]);
+        await db.query('DELETE FROM users WHERE id=$1', [userId]);
+      }]);
+    }
+    // Maker-checker: the administrator who created the account proposed the
+    // role, so they cannot also approve it.
+    const approveOwn = created.body?.assignment?.id
+      ? await admin.post(`/admin/role-assignments/${created.body.assignment.id}/approve`, {}, { 'x-pamoja-otp': await admin.otp('role_change') })
+      : { status: 0, body: {} };
+    const duplicate = await admin.post('/admin/staff-users', { ...body, fullName: 'Other Staff' });
+    const unknownRole = await admin.post('/admin/staff-users', { ...body, email: `${TAG.toLowerCase()}-bad@yopsa.test`, role: 'superuser' });
+    const leak = userId ? (await q(
+      `SELECT count(*)::int AS n FROM audit_logs
+        WHERE position($1 in coalesce(after::text,'')) > 0
+           OR position($1 in coalesce(before::text,'')) > 0
+           OR position($1 in coalesce(reason,'')) > 0`,
+      [initialPassword],
+    ))[0].n : -1;
+    const hash = userId ? ((await q('SELECT password_hash FROM users WHERE id=$1', [userId]))[0]?.password_hash || '') : '';
+    const bodyLeak = JSON.stringify(created.body || {}).includes(initialPassword);
+    const ok = noStepUp.status === 403 && noStepUp.body?.error?.code === 'STEP_UP_REQUIRED'
+      && byManager.status === 403
+      && created.status === 201 && created.body?.user?.must_change_password === true
+      && created.body?.assignment?.status === 'pending' && created.body?.assignment?.granted_by === users['admin@yopsa.demo']
+      && approveOwn.status === 403
+      && duplicate.status === 409 && unknownRole.status === 400
+      && leak === 0 && !bodyLeak && hash.startsWith('$argon2id$');
+    (ok ? pass : fail)('Staff user creation is IT Admin only, never records the password, and the creator cannot approve it',
+      `no step-up: ${describe(noStepUp)} | manager: ${describe(byManager)} | created: ${created.status} (role ${created.body?.assignment?.status}) | creator approve: ${describe(approveOwn)} | duplicate: ${describe(duplicate)} | unknown role: ${describe(unknownRole)} | password in audit: ${leak} | password in response: ${bodyLeak} | hash: ${hash.slice(0, 9)}`);
+  }
+
+  // 15. The temporary password must be replaced at first sign-in: every other
+  //     authenticated call is refused until it is.
+  {
+    if (!staffAccount) {
+      fail('Staff first sign-in must change the password', 'the account from the previous test was not created');
+    } else {
+      const staff = client(await login(staffAccount.email, staffAccount.password));
+      const me = await staff.get('/auth/me');
+      const beforeChange = await staff.get('/groups');
+      const changed = await staff.post('/auth/password', { currentPassword: staffAccount.password, newPassword: `${staffAccount.password}X` });
+      const afterChange = await staff.get('/groups');
+      const ok = me.status === 200 && me.body?.user?.mustChangePassword === true
+        && beforeChange.status === 403 && beforeChange.body?.error?.code === 'PASSWORD_CHANGE_REQUIRED'
+        && changed.status === 200 && afterChange.status === 200;
+      (ok ? pass : fail)('Staff first sign-in must change the password',
+        `me: ${describe(me)} (mustChange=${me.body?.user?.mustChangePassword}) | before change: ${describe(beforeChange)} | change: ${describe(changed)} | after change: ${describe(afterChange)}`);
+    }
+  }
 }
 
 async function run() {
@@ -345,6 +419,10 @@ async function run() {
     // Cleanup entries are queued child-first, so delete in the same order. A
     // missing id is skipped: a delete must never fall back to a broad filter.
     for (const [sql, params] of cleanup) {
+      if (typeof sql === 'function') {
+        try { await sql(owner); } catch (err) { console.error('cleanup failed: function entry', err.message); }
+        continue;
+      }
       if (params.some((v) => v === null || v === undefined || v === '')) {
         console.error('cleanup skipped, missing id:', sql);
         continue;
@@ -380,7 +458,7 @@ async function run() {
   }
   console.log('='.repeat(100));
   // CI floor: a test may be added, but silently removing one must fail the run.
-  const MIN_TESTS = Number(process.env.MIN_NEGATIVE_TESTS || 13);
+  const MIN_TESTS = Number(process.env.MIN_NEGATIVE_TESTS || 15);
   if (results.length < MIN_TESTS) {
     console.error(`expected at least ${MIN_TESTS} negative tests, got ${results.length}`);
   }

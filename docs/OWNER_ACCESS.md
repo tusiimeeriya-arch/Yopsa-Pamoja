@@ -10,7 +10,7 @@ itself. The owner role (`ADMIN_DATABASE_URL`) exists for setup and tooling only.
 |---|---|
 | `server/src/owner.js` | The only module that reads `ADMIN_DATABASE_URL`. Exports `ownerConfigured`, `adminPool` and `adminTx()`. There is no fallback to `DATABASE_URL`: without the variable no owner pool exists and `adminTx()` throws. |
 | `server/src/seed.js` | Loads the demo dataset. Refuses to run when `NODE_ENV`/`APP_ENV` is `production`. |
-| `server/src/createAdmin.js` | Creates the first organisation administrator out of band. |
+| `server/src/createAdmin.js` | Creates a staff login out of band (default `it_admin`, or `ADMIN_ROLE`/`ADMIN_SCOPE_TYPE`/`ADMIN_SCOPE_ID`). The account must change its password at first sign-in. |
 | `server/src/services/checks.js` | Self-test cleanup of the five protected identity tables (users, persons, groups, memberships, role assignments). |
 | `server/src/routes/admin.js` | `POST /api/admin/purge-demo` and `POST /api/admin/system-checks`. Both are registered inside `if (!isProduction())`, so the production API does not mount them. |
 | `server/scripts/purge-demo.mjs` | CLI demo purge, `--confirm "PURGE DEMO DATA"`. |

@@ -55,7 +55,7 @@ jobs:
       # CI floors: a check or test may be added, but silently removing one must
       # fail the run.
       MIN_SYSTEM_CHECKS: '35'
-      MIN_NEGATIVE_TESTS: '13'
+      MIN_NEGATIVE_TESTS: '15'
     steps:
       - uses: actions/checkout@v4
         with:

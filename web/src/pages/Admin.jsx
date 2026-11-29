@@ -48,6 +48,9 @@ export default function Admin() {
   const [form, setForm] = useState({ userId: '', role: 'member', scopeType: 'Org', scopeId: 'org' });
   const [policyEdit, setPolicyEdit] = useState({ key: '', value: '' });
   const [confirmText, setConfirmText] = useState('');
+  const [staffRoles, setStaffRoles] = useState(['it_admin', 'secretary', 'treasurer', 'field_officer', 'verifier', 'management']);
+  const [canCreateStaff, setCanCreateStaff] = useState(false);
+  const [staffForm, setStaffForm] = useState({ fullName: '', email: '', role: 'secretary', scopeType: 'Org', scopeId: 'org', password: '', adminPassword: '' });
 
   const loadTab = async () => {
     setLoading(true); setError(null);
@@ -58,7 +61,15 @@ export default function Admin() {
         const b = await get('/branches'); setBranches(b.branches);
         const g = await get('/groups'); setGroups(g.groups);
       } else if (tab === '') setVerifierCoverage(await get('/admin/verifier-coverage'));
-      else if (tab === 'users') setUsers((await get('/admin/users')).users);
+      else if (tab === 'users') {
+        const u = await get('/admin/users');
+        setUsers(u.users); setCanCreateStaff(!!u.canCreateStaff);
+        if (u.staffRoles?.length) setStaffRoles(u.staffRoles);
+        if (u.canCreateStaff) {
+          const b = await get('/branches'); setBranches(b.branches);
+          const g = await get('/groups'); setGroups(g.groups);
+        }
+      }
       else if (tab === 'policies') setPolicies(await get('/admin/policies'));
       else if (tab === 'audit') { setAudit((await get('/admin/audit')).entries); setIntegrity(null); }
       else if (tab === 'build-progress') setProgress(await get('/admin/build-progress'));
@@ -83,6 +94,21 @@ export default function Admin() {
     catch (err) { toast(err.message, 'error'); } finally { setBusy(false); }
   };
   const approve = async (id) => { setBusy(true); try { await runSensitive(() => post(`/admin/role-assignments/${id}/approve`, {}), 'role_change'); toast('Role approved.'); loadTab(); } catch (err) { toast(err.message, 'error'); } finally { setBusy(false); } };
+  const createStaff = async (e) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      await post('/auth/step-up', { password: staffForm.adminPassword });
+      await post('/admin/staff-users', {
+        fullName: staffForm.fullName, email: staffForm.email, role: staffForm.role,
+        scopeType: staffForm.scopeType, scopeId: staffForm.scopeType === 'Org' ? 'org' : staffForm.scopeId,
+        password: staffForm.password,
+      });
+      toast('Staff user created. A second administrator must approve the role.');
+      setModal(null);
+      setStaffForm({ fullName: '', email: '', role: 'secretary', scopeType: 'Org', scopeId: 'org', password: '', adminPassword: '' });
+      loadTab();
+    } catch (err) { toast(err.message, 'error'); } finally { setBusy(false); }
+  };
   const revoke = async (id) => { setBusy(true); try { await runSensitive(() => post(`/admin/role-assignments/${id}/revoke`, { reason: 'Revoked by administrator' }), 'role_change'); toast('Role revoked.'); loadTab(); } catch (err) { toast(err.message, 'error'); } finally { setBusy(false); } };
   const savePolicy = async (e) => {
     e.preventDefault(); setBusy(true);
@@ -146,7 +172,25 @@ export default function Admin() {
       )}
 
       {tab === 'users' && (
-        <Card title="Users"><div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Roles</th></tr></thead><tbody>{users.map((u) => <tr key={u.id}><td>{u.full_name}{u.is_demo && <span className="pill" style={{ marginLeft: 6 }}>demo</span>}</td><td>{u.email}</td><td><StatusChip status={u.status} /></td><td className="small">{u.roles.map((r) => `${r.role} (${r.scope_type})`).join(', ') || '—'}</td></tr>)}</tbody></table></div></Card>
+        <>
+          <Card title="Users" actions={canCreateStaff && <button className="btn btn-sm" onClick={() => setModal('staff')}>Create staff user</button>}>
+            <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Roles</th></tr></thead><tbody>{users.map((u) => <tr key={u.id}><td>{u.full_name}{u.is_demo && <span className="pill" style={{ marginLeft: 6 }}>demo</span>}</td><td>{u.email}</td><td><StatusChip status={u.status} /></td><td className="small">{u.roles.map((r) => `${r.role} (${r.scope_type})`).join(', ') || '—'}</td></tr>)}</tbody></table></div>
+          </Card>
+          <Modal open={modal === 'staff'} onClose={() => setModal(null)} title="Create staff user">
+            <form onSubmit={createStaff}>
+              <Field label="Full name" htmlFor="staff-fullname"><input id="staff-fullname" className="input" value={staffForm.fullName} onChange={(e) => setStaffForm((f) => ({ ...f, fullName: e.target.value }))} required /></Field>
+              <Field label="Email" htmlFor="staff-email"><input id="staff-email" className="input" type="email" value={staffForm.email} onChange={(e) => setStaffForm((f) => ({ ...f, email: e.target.value }))} required /></Field>
+              <Field label="Role" htmlFor="staff-role"><select id="staff-role" className="input" value={staffForm.role} onChange={(e) => setStaffForm((f) => ({ ...f, role: e.target.value }))}>{staffRoles.map((r) => <option key={r}>{r}</option>)}</select></Field>
+              <Field label="Scope" htmlFor="staff-scope-type"><select id="staff-scope-type" className="input" value={staffForm.scopeType} onChange={(e) => setStaffForm((f) => ({ ...f, scopeType: e.target.value, scopeId: e.target.value === 'Org' ? 'org' : '' }))}><option value="Org">Organisation</option><option value="Branch">Branch</option><option value="Group">Group</option></select></Field>
+              {staffForm.scopeType === 'Branch' && <Field label="Branch" htmlFor="staff-scope-id"><select id="staff-scope-id" className="input" value={staffForm.scopeId} onChange={(e) => setStaffForm((f) => ({ ...f, scopeId: e.target.value }))} required><option value="">Select branch</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>}
+              {staffForm.scopeType === 'Group' && <Field label="Group" htmlFor="staff-scope-id"><select id="staff-scope-id" className="input" value={staffForm.scopeId} onChange={(e) => setStaffForm((f) => ({ ...f, scopeId: e.target.value }))} required><option value="">Select group</option>{groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>}
+              <Field label="Initial password" htmlFor="staff-password" hint="At least 12 characters with upper case, lower case, a digit and a symbol. The person must change it at first sign-in."><input id="staff-password" className="input" type="password" autoComplete="new-password" value={staffForm.password} onChange={(e) => setStaffForm((f) => ({ ...f, password: e.target.value }))} required /></Field>
+              <Field label="Your password" htmlFor="staff-admin-password" hint="Confirms this sensitive action."><input id="staff-admin-password" className="input" type="password" autoComplete="current-password" value={staffForm.adminPassword} onChange={(e) => setStaffForm((f) => ({ ...f, adminPassword: e.target.value }))} required /></Field>
+              <div className="alert warn small">The role is proposed as pending. You cannot approve a role you create; a second administrator must.</div>
+              <div className="row end"><button type="button" className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button><button className="btn" disabled={busy || !staffForm.fullName || !staffForm.email || !staffForm.password || !staffForm.adminPassword || !staffForm.scopeId}>Create user</button></div>
+            </form>
+          </Modal>
+        </>
       )}
 
       {tab === 'policies' && policies && (
