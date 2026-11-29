@@ -6,6 +6,7 @@ import Splash from './Splash.jsx';
 import { Toaster, Loading } from './components.jsx';
 
 const Login = lazy(() => import('./pages/Login.jsx'));
+const ChangePassword = lazy(() => import('./pages/ChangePassword.jsx'));
 const Privacy = lazy(() => import('./pages/Privacy.jsx'));
 const Home = lazy(() => import('./pages/Home.jsx'));
 const Groups = lazy(() => import('./pages/Groups.jsx'));
@@ -23,9 +24,10 @@ const Tasks = lazy(() => import('./pages/Tasks.jsx'));
 const Admin = lazy(() => import('./pages/Admin.jsx'));
 
 function Protected({ children }) {
-  const { user, loading } = useAuth();
+  const { user, loading, mustChangePassword } = useAuth();
   if (loading) return <Loading rows={2} />;
   if (!user) return <Navigate to="/login" replace />;
+  if (mustChangePassword) return <ChangePassword />;
   return children;
 }
 

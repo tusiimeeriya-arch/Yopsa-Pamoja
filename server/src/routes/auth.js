@@ -1,6 +1,6 @@
 import express from 'express';
 import { q } from '../db.js';
-import { destroySession, login, requestOtp, requestPasswordReset, stepUp } from '../auth.js';
+import { changePassword, destroySession, login, requestOtp, requestPasswordReset, stepUp } from '../auth.js';
 import { requireCaller, navFor } from '../authz.js';
 import { asyncHandler } from '../util.js';
 
@@ -31,6 +31,13 @@ router.post('/step-up', asyncHandler(async (req, res) => {
   const caller = requireCaller(req);
   await stepUp(caller, req.body.password);
   res.json({ ok: true, stepUpAt: new Date().toISOString() });
+}));
+
+// Set a new password. This is the one authenticated call a staff account may
+// make while must_change_password is true.
+router.post('/password', asyncHandler(async (req, res) => {
+  const caller = requireCaller(req);
+  res.json(await changePassword(caller, req.body.currentPassword, req.body.newPassword));
 }));
 
 router.post('/otp/request', asyncHandler(async (req, res) => {

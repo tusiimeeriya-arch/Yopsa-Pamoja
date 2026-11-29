@@ -2,10 +2,10 @@ import express from 'express';
 import { q, tx } from '../db.js';
 import { adminTx } from '../owner.js';
 import { isProduction } from '../env.js';
-import { requireCaller, requireOrgAdmin, isAdmin, hasRole, ROLES } from '../authz.js';
+import { requireCaller, requireOrgAdmin, isAdmin, hasRole, ROLES, STAFF_ROLES } from '../authz.js';
 import { asyncHandler, str, oneOf, isoDate, today, intValue } from '../util.js';
 import { badRequest, conflict, forbidden, notFound } from '../errors.js';
-import { requireStepUp } from '../auth.js';
+import { requireStepUp, hashPassword, passwordProblem } from '../auth.js';
 import { guardOtp } from '../otpGuard.js';
 import { writeAudit, verifyAuditChain } from '../audit.js';
 import { runSystemChecks } from '../services/checks.js';
@@ -92,7 +92,57 @@ router.get('/admin/users', asyncHandler(async (req, res) => {
   adminOnly(caller);
   const users = (await q('SELECT id, email, full_name, status, is_demo, created_at FROM users ORDER BY full_name')).rows;
   const roles = (await q("SELECT user_id, role, scope_type, scope_id, status FROM role_assignments WHERE status='active'")).rows;
-  res.json({ users: users.map((u) => ({ ...u, roles: roles.filter((r) => r.user_id === u.id) })) });
+  res.json({
+    users: users.map((u) => ({ ...u, roles: roles.filter((r) => r.user_id === u.id) })),
+    canCreateStaff: caller.assignments.some((a) => a.role === 'it_admin' && a.scope_type === 'Org'),
+    staffRoles: STAFF_ROLES,
+  });
+}));
+
+// Create a staff login. IT Admin only, and only after confirming the password
+// (step-up). The account starts with a temporary password that must be changed
+// at first sign-in, and the role is proposed as a pending assignment: the
+// creator cannot approve it, so a second administrator has to (maker-checker).
+router.post('/admin/staff-users', asyncHandler(async (req, res) => {
+  const caller = requireCaller(req);
+  if (!caller.assignments.some((a) => a.role === 'it_admin' && a.scope_type === 'Org')) {
+    throw forbidden('Only an organisation IT Admin can create staff users.');
+  }
+  requireStepUp(caller);
+  const email = str(req.body.email, 'Email', { max: 200 }).toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw badRequest('A valid email address is required.');
+  const fullName = str(req.body.fullName, 'Full name', { min: 2, max: 200 });
+  const role = oneOf(req.body.role, STAFF_ROLES, 'Role');
+  const scopeType = oneOf(req.body.scopeType, ['Org', 'Branch', 'Group'], 'Scope type');
+  const scopeId = scopeType === 'Org' ? 'org' : str(req.body.scopeId, 'Scope', { max: 60 });
+  if (scopeType === 'Branch' && !(await q('SELECT 1 FROM org_branches WHERE id=$1', [scopeId])).rowCount) throw badRequest('Branch not found.');
+  if (scopeType === 'Group' && !(await q('SELECT 1 FROM groups WHERE id=$1', [scopeId])).rowCount) throw badRequest('Group not found.');
+  const problem = passwordProblem(req.body.password);
+  if (problem) throw badRequest(`Choose a stronger initial password: ${problem}.`);
+  if ((await q('SELECT 1 FROM users WHERE lower(email)=$1', [email])).rowCount) throw conflict('An account with that email already exists.');
+  return tx(async (client) => {
+    const user = (await client.query(
+      `INSERT INTO users (email, password_hash, full_name, status, must_change_password)
+       VALUES ($1,$2,$3,'active',true)
+       RETURNING id, email, full_name, status, must_change_password, created_at`,
+      [email, await hashPassword(req.body.password), fullName],
+    )).rows[0];
+    const assignment = (await client.query(
+      `INSERT INTO role_assignments (user_id, role, scope_type, scope_id, effective_from, status, granted_by)
+       VALUES ($1,$2,$3,$4,current_date,'pending',$5) RETURNING *`,
+      [user.id, role, scopeType, scopeId, caller.user.id],
+    )).rows[0];
+    await writeAudit(client, caller, {
+      role: 'it_admin',
+      action: 'staff.create',
+      entity: 'User',
+      entityId: user.id,
+      after: { email, role, scopeType, scopeId, roleAssignmentId: assignment.id, mustChangePassword: true },
+      scopeType: 'Org',
+      scopeId: 'org',
+    });
+    res.status(201).json({ user, assignment });
+  });
 }));
 
 // Each branch needs two active verifier users so the cash steps (handover,
