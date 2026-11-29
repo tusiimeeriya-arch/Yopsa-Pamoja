@@ -47,6 +47,25 @@ export function q(text, params) {
 }
 
 /**
+ * A handler that answers inside tx() calls res.json() before COMMIT has run, so
+ * the client can get a 200 while the row is still uncommitted; the next request
+ * then reads the old value (review-then-activate is exactly that). Hold the body
+ * until the transaction ends: send it on commit, drop it on rollback so the
+ * error handler answers instead.
+ */
+function holdResponse(res) {
+  const real = { json: res.json.bind(res), send: res.send.bind(res) };
+  let held = null;
+  res.json = (body) => { held = ['json', body]; return res; };
+  res.send = (body) => { held = ['send', body]; return res; };
+  const restore = () => { res.json = real.json; res.send = real.send; };
+  return {
+    commit() { const h = held; held = null; restore(); if (h) real[h[0]](h[1]); },
+    rollback() { held = null; restore(); },
+  };
+}
+
+/**
  * Run fn in a transaction. Inside an HTTP request the caller's identity is set
  * transaction-locally; outside a request (seed, scheduled jobs) a fresh
  * connection is used.
@@ -55,15 +74,18 @@ export async function tx(fn) {
   const ctx = als.getStore();
   if (ctx?.txClient) return fn(ctx.txClient);
   const client = await pool.connect();
+  const held = ctx?.res ? holdResponse(ctx.res) : null;
   try {
     await client.query('BEGIN');
     if (ctx?.userId) await client.query("SELECT set_config('app.user_id', $1, true)", [ctx.userId]);
     if (ctx) ctx.txClient = client;
     const result = await fn(client);
     await client.query('COMMIT');
+    held?.commit();
     return result;
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch { /* connection gone */ }
+    held?.rollback();
     throw err;
   } finally {
     if (ctx) ctx.txClient = null;

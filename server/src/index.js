@@ -91,7 +91,7 @@ app.use(attachCaller);
 // the row-level security policies filter every statement it issues.
 app.use((req, res, next) => {
   if (!req.caller) return next();
-  als.run({ userId: req.caller.user.id }, () => next());
+  als.run({ userId: req.caller.user.id, res }, () => next());
 });
 
 app.use('/api', (req, res, next) => {
