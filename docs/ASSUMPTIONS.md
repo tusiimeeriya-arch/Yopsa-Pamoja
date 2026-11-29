@@ -51,8 +51,11 @@ value listed here — never a constant buried in code.
 | A-039 | `learning.completion` | Completion never clears arrears and never changes lending eligibility | Learning integrity | Management | Fixed by the brief |
 | A-040 | `support.assisted_actions` | Assisted actions record the acting staff member and the member's confirmation method (verbal, written, OTP) | Assisted service evidence | Management | Proposed |
 | A-041 | `cash.verifier_coverage` | At least two active verifier users per branch; the Administration overview warns when a branch has fewer | Who may perform the receipt and deposit steps of the cash path, so one person cannot do both | Management + Finance | Proposed |
+| A-042 | `backup.bucket_region` | Encrypted backups in Vultr Object Storage `ams1` (Amsterdam) while the server runs in `fra` (Frankfurt); both outside Uganda | Where member data is stored, and the cross-border transfer that storage implies | Management + DPO + legal | Proposed — legal review required |
 
 **Cash verifier coverage.** Each branch needs at least two active verifier users for the cash steps (handover, receipt, deposit). The app warns administrators on the Administration overview when a branch has fewer than two.
+
+**Backup bucket location.** The staging bucket was created in Amsterdam (`ams1`, `https://ams1.vultrobjects.com`) although the staging server is in Frankfurt, so backups cross a border and leave Uganda even though the database does not. `BACKUP_S3_ENDPOINT` and `BACKUP_S3_REGION` follow the bucket, not the server (docs/DEPLOYMENT.md §2.3). The data-protection/legal review must accept storage and processing outside Uganda, or the bucket must be recreated in an approved region; this blocks go-live until decided.
 
 ## How these are applied
 
