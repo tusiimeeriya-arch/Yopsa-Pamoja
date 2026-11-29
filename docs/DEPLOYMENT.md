@@ -81,7 +81,7 @@ credential is in its environment (see `server/src/prodGuards.js`).
 |---|---|
 | Provider / plan | Vultr Cloud Compute, `vc2-2c-4gb` (2 vCPU / 4 GB / 80 GB SSD) |
 | Image | Ubuntu 24.04 LTS x64 |
-| Region | `fra` (Frankfurt) — same region as the backup bucket |
+| Region | `fra` (Frankfurt). The backup bucket is a separate Object Storage resource and may be in a different region — see §2.3 |
 | Label / hostname | `pamoja-staging` |
 | Instance IP | read it from the Vultr console; it is the value the DNS record points at |
 | Vultr automatic backups | enabled |
@@ -107,9 +107,27 @@ Yopsa-owned domain (P2).
 
 ### 2.3 Object Storage
 
-One **private** Vultr Object Storage bucket in `fra`, plus an access key /
-secret pair scoped to it. Bucket name suggestion: `pamoja-backups-staging`.
-Nothing is public; the `backup` container reaches it over `egress`.
+One **private** Vultr Object Storage bucket, plus an access key / secret pair
+scoped to it. Bucket name suggestion: `pamoja-backups-staging`. Nothing is
+public; the `backup` container reaches it over `egress`.
+
+`BACKUP_S3_ENDPOINT` and `BACKUP_S3_REGION` must match **where the bucket was
+created**, not where the server runs. They are independent choices:
+
+| Bucket location | `BACKUP_S3_ENDPOINT` | `BACKUP_S3_REGION` |
+|---|---|---|
+| Frankfurt | `https://fra.vultrobjects.com` | `fra` |
+| Amsterdam | `https://ams1.vultrobjects.com` | `ams1` |
+
+The staging bucket is in **Amsterdam (`ams1`)**, while the staging server is in
+`fra`. `deploy/docker-compose.prod.yml` defaults `BACKUP_S3_REGION` to `fra`, so
+set it explicitly in `/opt/pamoja/.env.production` whenever the bucket is
+elsewhere. A region that does not match the endpoint can make the AWS CLI fail
+with a signature/region error, and the monitor then reports a backup problem.
+
+Because the bucket and the server sit in two different, non-Ugandan regions,
+that is a data-residency question for the data-protection/legal review: record
+it in `docs/ASSUMPTIONS.md` (A-042) before go-live.
 
 ### 2.4 Backup key pair (age)
 
@@ -467,10 +485,16 @@ national ids, addresses, passwords or tokens. Docker rotates them at 10 MB × 3.
 ```sh
 # backup now
 sudo systemctl start pamoja-backup.service
-# what is in the bucket
+# what is in the bucket — the CLI reads AWS_*, so map them from the
+# BACKUP_S3_* names inside the container (the variables must expand there,
+# hence the single quotes)
 docker compose --project-name pamoja --env-file /opt/pamoja/.env.production \
   -f /opt/pamoja/app/deploy/docker-compose.prod.yml run --rm -T backup \
-  bash -c 'aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 ls "s3://$BACKUP_S3_BUCKET/daily/" | tail -5'
+  bash -c 'AWS_ACCESS_KEY_ID="$BACKUP_S3_ACCESS_KEY" \
+    AWS_SECRET_ACCESS_KEY="$BACKUP_S3_SECRET_KEY" \
+    AWS_DEFAULT_REGION="$BACKUP_S3_REGION" \
+    AWS_EC2_METADATA_DISABLED=true \
+    aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 ls "s3://$BACKUP_S3_BUCKET/daily/" | tail -5'
 ```
 
 Retention: `daily/` 7, `weekly/` 4, `monthly/` 6 (Sundays also copy to
@@ -503,6 +527,7 @@ never touches the production server.
 | `/ready` 503 but `/health` 200 | schema missing or DB unreachable | `docker compose logs postgres`, confirm the `migrate` service completed |
 | certificate not issued | DNS, port 80, rate limit | `docker compose logs caddy`; Let's Encrypt rate-limits repeated failures |
 | disk filling | `df -h`, `docker system df` | rotate images (`docker image prune -f`), check `backup-logs` volume |
+| monitor says `no backup object found` / `cannot list backups` | run the bucket listing by hand (see "Backup and restore") | `Unable to locate credentials` means the `AWS_*` mapping is missing from `scripts/monitor.sh`; a genuinely empty listing means no daily object exists — start `pamoja-backup.service` and read its log |
 | suspected credential leak | which credential | rotate per §"Rotate a secret"; audit chain check: `docker compose exec api node scripts/audit-chain.mjs` |
 | database corruption | newest backup | restore into a new database with `restore-drill.sh`, then swap `DATABASE_URL` |
 
@@ -574,6 +599,7 @@ Run in this repository's sandbox (Linux, Docker) unless marked otherwise.
 | `caddy validate` / `caddy adapt` on `deploy/Caddyfile` | `Valid configuration`; the demo-guide matcher adapts to a single expression |
 | `nginx -t` on `deploy/web-nginx.conf` | `syntax is ok`, `test is successful` |
 | `sh -n` on every script in `scripts/` | clean |
+| `bash scripts/check-monitor-credentials.sh` (stub `docker`/`aws`, no bucket, no credentials) | `check-monitor-credentials: PASS`; with the `AWS_*` mapping removed it fails with `ALERT cannot list backups: Unable to locate credentials…` instead of a false `no backup object found` |
 | Full stack up (postgres → migrate → api → web → caddy), production env | `migrations complete: 2 applied, 2 total`; `application role password updated`; api `Up (healthy)`; log `"ownerCredentials":"absent","demoTooling":"absent"` |
 | API connects as `pamoja_app` | `pg_stat_activity`: only `pamoja_app` from the API container |
 | `/health`, `/ready` through the edge | `200 ok`, `200 ready` |
