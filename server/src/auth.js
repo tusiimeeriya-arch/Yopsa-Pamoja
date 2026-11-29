@@ -23,6 +23,20 @@ export async function hashPassword(password) {
   return argonHash(password, PASSWORD_HASH);
 }
 
+/**
+ * The password policy in one place. Returns null when the password is
+ * acceptable, otherwise a short reason. Used by the bootstrap CLI, the
+ * it_admin staff-creation route and the first-sign-in password change.
+ */
+export function passwordProblem(password) {
+  if (typeof password !== 'string' || password.length < 12) return 'use at least 12 characters';
+  if (!/[a-z]/.test(password)) return 'add a lower-case letter';
+  if (!/[A-Z]/.test(password)) return 'add an upper-case letter';
+  if (!/\d/.test(password)) return 'add a digit';
+  if (!/[^A-Za-z0-9]/.test(password)) return 'add a symbol';
+  return null;
+}
+
 export async function verifyPassword(password, stored) {
   const s = String(stored || '');
   try {
@@ -98,7 +112,7 @@ export async function sessionFromRequest(req) {
   const token = parseCookies(req)[SESSION_COOKIE];
   if (!token) return null;
   const r = await q(
-    `SELECT s.*, u.email, u.full_name, u.status AS user_status, u.is_demo
+    `SELECT s.*, u.email, u.full_name, u.status AS user_status, u.is_demo, u.must_change_password
      FROM sessions s JOIN users u ON u.id=s.user_id
      WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at > now()`,
     [sha256(token)],
@@ -118,7 +132,13 @@ export async function sessionFromRequest(req) {
   return {
     id: row.id,
     stepUpAt: row.step_up_at,
-    user: { id: row.user_id, email: row.email, full_name: row.full_name, isDemo: row.is_demo },
+    user: {
+      id: row.user_id,
+      email: row.email,
+      full_name: row.full_name,
+      isDemo: row.is_demo,
+      mustChangePassword: row.must_change_password,
+    },
   };
 }
 
@@ -154,7 +174,13 @@ export async function login(email, password, req, res) {
     await q('UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=$1', [user.id]);
   }
   await createSession(req, res, user.id);
-  return { id: user.id, email: user.email, full_name: user.full_name, isDemo: user.is_demo };
+  return {
+    id: user.id,
+    email: user.email,
+    full_name: user.full_name,
+    isDemo: user.is_demo,
+    mustChangePassword: user.must_change_password,
+  };
 }
 
 export async function stepUp(caller, password) {
@@ -174,6 +200,28 @@ export function requireStepUp(caller, minutes = 5) {
   if (Date.now() - at > minutes * 60 * 1000) {
     throw new AppError(403, 'STEP_UP_REQUIRED', 'Confirm your password to continue with this sensitive action.');
   }
+}
+
+/**
+ * Change the signed-in user's own password. A staff account created by an
+ * administrator starts with must_change_password = true; this is the only call
+ * it is allowed to make until the flag is cleared.
+ */
+export async function changePassword(caller, currentPassword, newPassword) {
+  const current = str(currentPassword, 'Current password', { max: 200 });
+  const next = str(newPassword, 'New password', { max: 200 });
+  const problem = passwordProblem(next);
+  if (problem) throw badRequest(`Choose a stronger password: ${problem}.`);
+  if (current === next) throw badRequest('Choose a password different from your current one.');
+  const r = await q('SELECT password_hash FROM users WHERE id=$1', [caller.user.id]);
+  if (!r.rowCount || !(await verifyPassword(current, r.rows[0].password_hash))) {
+    throw badRequest('Your current password is not correct.');
+  }
+  await q(
+    'UPDATE users SET password_hash=$2, must_change_password=false, failed_attempts=0, locked_until=NULL WHERE id=$1',
+    [caller.user.id, await hashPassword(next)],
+  );
+  return { ok: true };
 }
 
 /**

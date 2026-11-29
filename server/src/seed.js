@@ -43,7 +43,7 @@ async function main() {
     const pwd = await hashPassword(PASSWORD);
     const mkUser = async (email, name) => (await c.query(
       `INSERT INTO users (email, password_hash, full_name, is_demo) VALUES ($1,$2,$3,true)
-       ON CONFLICT (email) DO UPDATE SET password_hash=EXCLUDED.password_hash, full_name=EXCLUDED.full_name, status='active', is_demo=true
+       ON CONFLICT (email) DO UPDATE SET password_hash=EXCLUDED.password_hash, full_name=EXCLUDED.full_name, status='active', is_demo=true, must_change_password=false
        RETURNING *`, [email, pwd, name])).rows[0];
     const admin = await mkUser('admin@yopsa.demo', 'Amina Admin');
     const manager = await mkUser('manager@yopsa.demo', 'Moses Management');

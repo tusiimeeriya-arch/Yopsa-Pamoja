@@ -62,8 +62,8 @@ session cookies stay same-origin.
 
 ## 5. Create the first administrator (securely)
 
-There is **no default account and no default password**. Create the first
-organisation administrator out of band:
+There is **no default account and no default password**. Create a staff login
+out of band:
 
 ```powershell
 docker compose -f deploy/docker-compose.app.yml exec api `
@@ -71,12 +71,17 @@ docker compose -f deploy/docker-compose.app.yml exec api `
 ```
 
 The password must be at least 12 characters with upper case, lower case, a digit
-and a symbol. Only a scrypt hash is stored. The grant is written to the
-append-only audit log as `bootstrap.first_admin`.
+and a symbol; it is stored only as an Argon2id hash. `ADMIN_ROLE` defaults to
+`it_admin`; it accepts `it_admin`, `secretary`, `treasurer`, `field_officer`,
+`verifier` or `management`. `ADMIN_SCOPE_TYPE` defaults to `Org` and
+`ADMIN_SCOPE_ID` to `org`; a `Branch` or `Group` scope needs the matching id.
+Unknown roles are refused. The grant is written to the append-only audit log.
 
-Sign in, then use **Admin → Roles** to grant further roles. IT Admin proposes a
-role; a second administrator must approve it, and both steps need a one-time
-code.
+The account is flagged to change its password at first sign-in, and the API
+refuses every other call until it does. Sign in, set a new password, then use
+**Admin → Users** to create further staff accounts (IT Admin only) or
+**Admin → Roles** to grant further roles. IT Admin proposes a role; a second
+administrator must approve it, and both steps need a one-time code.
 
 ## 6. Demo data and production safety
 

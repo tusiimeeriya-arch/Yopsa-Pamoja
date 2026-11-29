@@ -339,7 +339,7 @@ exists.
 guide reachable at Admin → Demo (still administrator-only). With the variable
 unset, that path answers 404 at the edge — which is the production posture.
 
-### S6 — Create the first administrator
+### S6 — Create the first administrator (and other staff)
 
 ```sh
 cd /opt/pamoja/app
@@ -347,10 +347,26 @@ sudo -u pamoja-deploy ADMIN_EMAIL='<you>@yopsa.co.ug' ADMIN_NAME='<Your Name>' \
   sh scripts/create-admin.sh
 ```
 
-It prints a generated one-time password **once**. Sign in immediately, change
-it, and keep it out of chat, tickets and logs. The account is granted `it_admin`
-at Org scope, which is the role that administers users, roles and policy — not
-a financial approval role. Additional administrators are created in the app.
+It prints a generated one-time password **once**. Sign in immediately and set a
+new password: the account is flagged `must_change_password` and the API refuses
+every other call until the change is made. Keep the temporary password out of
+chat, tickets and logs.
+
+The script defaults to `it_admin` at Org scope, which is the role that
+administers users, roles and policy — not a financial approval role. To
+bootstrap a different staff login, set `ADMIN_ROLE` (one of `it_admin`,
+`secretary`, `treasurer`, `field_officer`, `verifier`, `management`) and, for a
+branch or group scope, `ADMIN_SCOPE_TYPE`/`ADMIN_SCOPE_ID`:
+
+```sh
+sudo -u pamoja-deploy ADMIN_EMAIL='secretary@yopsa.co.ug' ADMIN_NAME='Group Secretary' \
+  ADMIN_ROLE=secretary ADMIN_SCOPE_TYPE=Group ADMIN_SCOPE_ID='<group uuid>' \
+  sh scripts/create-admin.sh
+```
+
+Unknown roles are refused. Additional staff accounts can also be created in the
+app at Admin → Users (IT Admin only, password confirmation required); those
+roles are proposed as pending and a second administrator must approve them.
 
 ### S7 — Smoke test and production-parity checks
 

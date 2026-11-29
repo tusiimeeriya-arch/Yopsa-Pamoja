@@ -5,6 +5,9 @@ import { sessionFromRequest } from './auth.js';
 export const ROLES = ['member', 'secretary', 'treasurer', 'chairperson', 'field_officer', 'verifier', 'credit_approver', 'management', 'auditor', 'it_admin'];
 export const READ_ALL = ['management', 'auditor'];
 export const ADMIN_ROLES = ['it_admin', 'management'];
+// Roles the out-of-band bootstrap (createAdmin.js) and the in-app "create staff
+// user" screen may grant when they create an account. Anything else is refused.
+export const STAFF_ROLES = ['it_admin', 'secretary', 'treasurer', 'field_officer', 'verifier', 'management'];
 
 export async function attachCaller(req, res, next) {
   try {

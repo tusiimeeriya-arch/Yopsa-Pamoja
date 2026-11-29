@@ -97,7 +97,7 @@ curl -fsS "http://127.0.0.1:${port}/api/health" >/dev/null || {
   exit 1
 }
 
-export API_BASE="http://127.0.0.1:${port}/api" MIN_SYSTEM_CHECKS=35 MIN_NEGATIVE_TESTS=13
+export API_BASE="http://127.0.0.1:${port}/api" MIN_SYSTEM_CHECKS=35 MIN_NEGATIVE_TESTS=15
 (cd "$root/server" && at node scripts/system-checks.mjs)
 (cd "$root/server" && at node scripts/negative-tests.mjs)
 if [ "$forward" -gt 0 ]; then
