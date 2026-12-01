@@ -177,6 +177,39 @@ When you paste output back into the deployment record, redact: any line
 containing `PASSWORD`, `SECRET`, `TOKEN`, `DATABASE_URL`, `ACCESS_KEY`,
 `AGE_RECIPIENT`'s private half, and the one-time admin password.
 
+### 3.1 SMS delivery provider
+
+`SMS_PROVIDER` picks the adapter. None of them has a default credential in the
+repository: `deploy/.env.production.example` ships every SMS value empty.
+
+| `SMS_PROVIDER` | Settings | Behaviour |
+|---|---|---|
+| `stub` (default) | none | records the message in `outbound_messages` and delivers nothing; actions that need a one-time code fail closed with a clear message |
+| `http` | `SMS_HTTP_URL`, `SMS_HTTP_TOKEN`, `SMS_HTTP_FROM` | POSTs JSON `{to, from, text, channel}` to your own gateway |
+| `africastalking` | `SMS_AT_USERNAME`, `SMS_AT_API_KEY`, `SMS_AT_FROM` | POSTs the documented form-encoded body to Africa's Talking `/version1/messaging` |
+
+Africa's Talking host selection follows the official documentation
+(`developers.africastalking.com/docs/sms`): the live endpoint is
+`https://api.africastalking.com/version1/messaging` and the sandbox endpoint is
+`https://api.sandbox.africastalking.com/version1/messaging`. The adapter uses
+the sandbox host only when `SMS_AT_USERNAME` is exactly `sandbox`; any other
+username (the live application username) uses the live host. `SMS_AT_FROM` is
+optional and is sent only when it is set.
+
+A missing `SMS_AT_USERNAME` or `SMS_AT_API_KEY` is a configuration error: the
+send is refused before anything is recorded, and the error names the variable to
+set. Nothing is defaulted, so a half-configured provider cannot look healthy.
+
+Verify a provider with a number you control (the body is a fixed test marker,
+never a one-time code):
+
+```sh
+TEST_DELIVERY_TO=+2567… sh scripts/test-delivery.sh
+```
+
+Sandbox credentials cannot reach real handsets: use the Africa's Talking
+simulator for a sandbox run, and live credentials only on the live host.
+
 ---
 
 ## 4. Staging, step by step
