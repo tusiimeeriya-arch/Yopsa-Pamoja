@@ -22,6 +22,11 @@
   --shadow: 0 8px 24px rgba(30, 78, 134, 0.10);
   --radius: 12px;
   --radius-sm: 8px;
+  /* Layout. Breakpoint numbers cannot live in custom properties (media queries
+     do not resolve var()), so they are documented in styles/responsive.css. */
+  --sidebar-w: 244px;
+  --gutter: 16px;
+  --content-max: 1220px;
   --font-head: 'Poppins', 'Montserrat', system-ui, sans-serif;
   --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }

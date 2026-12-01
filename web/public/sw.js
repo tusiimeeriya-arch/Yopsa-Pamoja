@@ -1,5 +1,5 @@
 /* Pamoja service worker: static shell only. API responses and financial data are never cached. */
-const CACHE = 'pamoja-shell-v1';
+const CACHE = 'pamoja-shell-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/brand/icon-192.png', '/brand/icon-512.png', '/brand/mark.png', '/brand/logo.png'];
 
 self.addEventListener('install', (event) => {
