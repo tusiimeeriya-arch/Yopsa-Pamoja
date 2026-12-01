@@ -98,6 +98,12 @@ services:
       SMS_HTTP_URL: ${SMS_HTTP_URL:-}
       SMS_HTTP_TOKEN: ${SMS_HTTP_TOKEN:-}
       SMS_HTTP_FROM: ${SMS_HTTP_FROM:-}
+      # Africa's Talking (SMS_PROVIDER=africastalking). No default value for any
+      # of them: an unset credential fails the send closed instead of falling
+      # back to something that looks configured.
+      SMS_AT_USERNAME: ${SMS_AT_USERNAME:-}
+      SMS_AT_API_KEY: ${SMS_AT_API_KEY:-}
+      SMS_AT_FROM: ${SMS_AT_FROM:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       postgres:
