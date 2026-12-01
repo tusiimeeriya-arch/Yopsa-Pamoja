@@ -98,6 +98,8 @@ services:
       SMS_HTTP_URL: ${SMS_HTTP_URL:-}
       SMS_HTTP_TOKEN: ${SMS_HTTP_TOKEN:-}
       SMS_HTTP_FROM: ${SMS_HTTP_FROM:-}
+      SMS_AT_USERNAME: ${SMS_AT_USERNAME:-}
+      SMS_AT_API_KEY: ${SMS_AT_API_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       postgres:
