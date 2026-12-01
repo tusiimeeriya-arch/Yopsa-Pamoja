@@ -7,6 +7,7 @@
  * Run inside the stack:
  *   docker compose run --rm --no-deps verify node scripts/negative-tests.mjs
  */
+import { execFileSync } from 'node:child_process';
 import pg from 'pg';
 import { quietAppUrl } from './quiet-session.mjs';
 
@@ -406,6 +407,46 @@ async function main() {
       (ok ? pass : fail)('Staff first sign-in must change the password',
         `me: ${describe(me)} (mustChange=${me.body?.user?.mustChangePassword}) | before change: ${describe(beforeChange)} | change: ${describe(changed)} | after change: ${describe(afterChange)}`);
     }
+  }
+
+  // 16. The Africa's Talking adapter fails closed on a missing credential: the
+  //     send is refused before anything is recorded, the error names the
+  //     variable to set, and no environment value is echoed back. The child
+  //     process runs with no DATABASE_URL, so a row written before the check
+  //     would fail with a different error.
+  {
+    const moduleUrl = new URL('../src/notify.js', import.meta.url).href;
+    const script = `
+      import { sendSms } from ${JSON.stringify(moduleUrl)};
+      try {
+        await sendSms('+256700000000', 'negative test');
+        console.log('UNEXPECTED: send succeeded');
+      } catch (err) {
+        console.log('ERROR:' + err.message);
+      }
+    `;
+    let output = '';
+    try {
+      output = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+        cwd: new URL('..', import.meta.url).pathname,
+        env: {
+          ...process.env,
+          SMS_PROVIDER: 'africastalking',
+          SMS_AT_USERNAME: 'sandbox',
+          SMS_AT_API_KEY: '',
+          SMS_AT_FROM: '',
+          DATABASE_URL: '',
+        },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      output = `CHILD FAILED: ${err.message}`;
+    }
+    const named = output.includes('SMS_AT_API_KEY');
+    const refused = !output.includes('UNEXPECTED');
+    (named && refused ? pass : fail)("Africa's Talking without an API key fails closed",
+      `named the missing variable: ${named} | refused before recording: ${refused} | output: ${output.trim().slice(0, 120)}`);
   }
 }
 
