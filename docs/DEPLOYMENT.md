@@ -177,6 +177,37 @@ When you paste output back into the deployment record, redact: any line
 containing `PASSWORD`, `SECRET`, `TOKEN`, `DATABASE_URL`, `ACCESS_KEY`,
 `AGE_RECIPIENT`'s private half, and the one-time admin password.
 
+### SMS / one-time-code delivery
+
+Sensitive actions (verifying a submission, approving or disbursing a loan, a
+role change) require a one-time code. `SMS_PROVIDER` selects how it is sent;
+the default `stub` records the message and delivers nothing, so those actions
+fail closed with `OTP_DELIVERY_UNAVAILABLE` until a real provider is configured.
+An unknown `SMS_PROVIDER` value also fails closed.
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `SMS_PROVIDER` | no | `stub` (default) \| `http` \| `africastalking` |
+| `SMS_AT_USERNAME` | with `africastalking` | Africa's Talking application username |
+| `SMS_AT_API_KEY` | with `africastalking` | Africa's Talking API key (secret) |
+| `SMS_HTTP_FROM` | no | Sender id / short code. Optional for `africastalking` (the provider's default sender is used when empty); the `http` adapter defaults it to `Pamoja` |
+| `SMS_HTTP_URL` | with `http` | Endpoint for the generic JSON adapter |
+| `SMS_HTTP_TOKEN` | no | Bearer token for the generic JSON adapter (secret) |
+
+These variables must be present in the `api` container's environment. When the
+deployment compose file lists variables explicitly, add the `SMS_*` names there
+too; setting them only in the environment file is not enough.
+
+The `africastalking` adapter calls the official live endpoint
+`https://api.africastalking.com/version1/messaging` with the form-encoded
+payload the API expects (`username`, `to`, `message`, optional `from`) and the
+API key in the `apiKey` header. A message counts as sent only when the API
+returns status `100`, `101` or `102` for the recipient; any other result marks
+the row `failed` and the guarded action is refused. Credentials and message
+bodies are never written to the log. Apply for a sender id in the Africa's
+Talking dashboard before setting `SMS_HTTP_FROM`; an unregistered sender id is
+rejected by the provider.
+
 ---
 
 ## 4. Staging, step by step

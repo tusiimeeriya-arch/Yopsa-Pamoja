@@ -7,6 +7,7 @@
  * Run inside the stack:
  *   docker compose run --rm --no-deps verify node scripts/negative-tests.mjs
  */
+import { spawnSync } from 'node:child_process';
 import pg from 'pg';
 import { quietAppUrl } from './quiet-session.mjs';
 
@@ -21,6 +22,9 @@ const appDb = new pg.Client({ connectionString: quietAppUrl() || process.env.DAT
 
 const TAG = 'NEG-' + Date.now();
 const STARTED_AT = new Date();
+// Module URLs for the child processes the provider test spawns.
+const AUTH_URL = new URL('../src/auth.js', import.meta.url).href;
+const NOTIFY_URL = new URL('../src/notify.js', import.meta.url).href;
 const results = [];
 const cleanup = [];
 // The staff account created by test 14, reused by test 15 for the first-sign-in
@@ -406,6 +410,57 @@ async function main() {
       (ok ? pass : fail)('Staff first sign-in must change the password',
         `me: ${describe(me)} (mustChange=${me.body?.user?.mustChangePassword}) | before change: ${describe(beforeChange)} | change: ${describe(changed)} | after change: ${describe(afterChange)}`);
     }
+  }
+
+  // 16. A guarded action fails closed when no SMS provider is configured, and
+  //     an unknown provider value is refused instead of being silently
+  //     recorded. Both run in a child process with a production-like
+  //     environment (no OTP_ON_SCREEN) because this API runs with
+  //     OTP_ON_SCREEN=1 so the suite can complete one-time codes.
+  {
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.SMS_PROVIDER;
+    delete cleanEnv.OTP_ON_SCREEN;
+
+    const stubScript = `
+      import process from 'node:process';
+      const { requestOtp } = await import(${JSON.stringify(AUTH_URL)});
+      try {
+        await requestOtp({ user: { id: '00000000-0000-4000-8000-000000000000' } }, 'verify');
+        console.error('a guarded action proceeded with no provider configured');
+        process.exit(1);
+      } catch (err) {
+        if (err?.code !== 'OTP_DELIVERY_UNAVAILABLE') {
+          console.error('expected OTP_DELIVERY_UNAVAILABLE, got ' + (err?.code || err?.message));
+          process.exit(1);
+        }
+      }
+      process.exit(0);
+    `;
+    const unknownScript = `
+      import process from 'node:process';
+      const { sendMessage } = await import(${JSON.stringify(NOTIFY_URL)});
+      try {
+        await sendMessage({ channel: 'sms', recipient: '+256700000000', body: 'test' });
+        console.error('an unknown provider was not refused');
+        process.exit(1);
+      } catch (err) {
+        if (!/Unsupported SMS provider/.test(err?.message || '')) {
+          console.error('unexpected error: ' + (err?.message || err));
+          process.exit(1);
+        }
+      }
+      process.exit(0);
+    `;
+
+    const runChild = (env, script) => spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env, encoding: 'utf8', timeout: 20000,
+    });
+    const stub = runChild(cleanEnv, stubScript);
+    const unknown = runChild({ ...cleanEnv, SMS_PROVIDER: 'carrier-pigeon' }, unknownScript);
+    const ok = stub.status === 0 && unknown.status === 0;
+    (ok ? pass : fail)('A guarded action fails closed with no or an unknown SMS provider',
+      `no provider: ${stub.status === 0 ? 'OTP_DELIVERY_UNAVAILABLE' : (stub.stderr.trim() || `exit ${stub.status}`)} | unknown provider: ${unknown.status === 0 ? 'refused' : (unknown.stderr.trim() || `exit ${unknown.status}`)}`);
   }
 }
 
