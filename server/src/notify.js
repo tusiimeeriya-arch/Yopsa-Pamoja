@@ -86,15 +86,23 @@ async function deliverHttp({ channel, recipient, body }) {
   if (!res.ok) throw new Error(`provider responded ${res.status}`);
 }
 
-async function deliverAfricaTalking({ recipient, body }) {
+export async function deliverAfricaTalking({ recipient, body }) {
   const request = buildAtRequest({ ...atConfig(), to: recipient, text: body });
   const res = await fetch(request.url, { ...request.init, signal: AbortSignal.timeout(10000) });
   let payload = null;
   try { payload = await res.json(); } catch { /* the provider answered with a non-JSON body */ }
-  const recipientResult = payload?.SMSMessageData?.Recipients?.[0];
-  // Africa's Talking reports an accepted recipient with statusCode 101.
-  if (!res.ok || (recipientResult && recipientResult.statusCode !== 101)) {
-    const detail = recipientResult?.status ? ` (${recipientResult.status})` : '';
+  const data = payload?.SMSMessageData;
+  const recipientResult = data?.Recipients?.[0];
+  // Africa's Talking reports an accepted recipient with statusCode 100
+  // (Processed), 101 (Sent) or 102 (Queued), as a number or a string. A
+  // response without a recipient means the provider rejected the whole
+  // request, so it is a failure too.
+  const code = Number(recipientResult?.statusCode);
+  const accepted = Number.isInteger(code) && code >= 100 && code <= 102;
+  if (!res.ok || !accepted) {
+    const detail = recipientResult
+      ? ` (${recipientResult.status || 'unknown'}, code ${recipientResult.statusCode})`
+      : data?.Message ? ` (${data.Message})` : '';
     throw new Error(`provider responded ${res.status}${detail}`);
   }
 }
