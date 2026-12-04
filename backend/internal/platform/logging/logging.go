@@ -16,7 +16,7 @@ const redacted = "[REDACTED]"
 var sensitiveKeys = []string{
 	"password", "passwd", "secret", "token", "authorization", "cookie",
 	"pin", "otp", "totp", "recovery_code", "national_id", "nin",
-	"phone", "msisdn", "email", "date_of_birth", "dob",
+	"phone", "msisdn", "email", "date_of_birth", "dob", "full_name",
 	"database_url", "dsn", "api_key", "private_key",
 }
 
