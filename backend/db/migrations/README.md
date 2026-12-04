@@ -13,6 +13,13 @@ target for the deployment phase, and the ledger it expects is already maintained
 | `000002_p1_auth_rls` | P1 platform core: identity, credentials, TOTP secrets, sessions, scoped role grants, append-only audit hash chain, idempotency store, row-level security and the least-privilege roles (`pamoja_owner`, `pamoja_app`, `pamoja_readonly`, `pamoja_auth`) |
 | `000003_p2_registration` | P2 registration: legal entities, branches, group types, groups and branch history with the lifecycle/SD-06 trigger, members, memberships, consent records, authority records, RLS scope helpers and the group-type seed |
 
+Version numbers here are **six digits** (`000003_p2_registration`). The Node
+application in `server/` has its own directory, ledger and four-digit names
+(`0003_force_password_change.sql`); the two runners never see each other's
+files, so the numbers do not collide. Do not add a four-digit name to this
+directory: `sort` puts `0003_x` after `000004_x`, which would apply it out of
+order.
+
 Every file is idempotent because the development stack applies them in order on
 every boot. `000002` also pins `pgcrypto` to the `pamoja` schema so the
 hash-chain functions resolve `digest()` identically in every deployment.

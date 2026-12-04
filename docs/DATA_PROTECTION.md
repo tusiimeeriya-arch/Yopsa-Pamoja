@@ -99,6 +99,26 @@ handled by editing the audit trail.
 - No secrets in the repository; production key material comes from the
   deployment secret store.
 
+### 6.1 Encryption keys and rotation
+
+| Variable | Purpose | What breaks if it changes |
+|---|---|---|
+| `PAMOJA_MASTER_KEY` | AES-256-GCM key-encryption key behind `member.phone_enc` (ADR-0007) | Existing phone ciphertexts no longer decrypt (`ErrUnknownKey`) |
+| `PAMOJA_LOOKUP_KEY` | HMAC-SHA256 key behind `member.phone_hash` and `app_user.phone_hash` | Existing hashes no longer match; duplicate detection and member sign-in lookup fail |
+
+Generate each independently with `openssl rand -base64 32`. They exist only in
+`/opt/pamoja/.env.production` (mode 0600, owner the deploy user) and the
+encrypted secret store — never in git, a container image, a log line or an
+error message. The Go API refuses to start when either is missing or shorter
+than 32 characters.
+
+There is no dual-key read path yet, so rotating either key is a data migration,
+not a routine operation: add the new key, re-encrypt every `phone_enc` value and
+recompute every `phone_hash` in one planned maintenance window, verify a sample
+of old records, then retire the old key. Until that job exists, treat both keys
+as permanent. A lost `PAMOJA_MASTER_KEY` means the encrypted phone numbers are
+unrecoverable from the database and must be re-collected from members.
+
 ## 7. Sharing and processors
 
 Yopsa staff access records through scoped roles. The approved ledger
