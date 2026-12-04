@@ -17,8 +17,8 @@ is complete for the current phase.
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Staging deployment on Vultr: topology, secrets, operator steps S1–S11, production steps P1–P8, backups, rollback, incident response | P9 — staging executed, production documented |
 | [ADR/](ADR/) | Architecture decision records | P0 — 10 records |
 | SECURITY_CONTROLS.md | OWASP ASVS L2 / MASVS control map with proving test per control | P1 onwards |
-| DATA_PROTECTION.md | Uganda DPPA notices, lawful basis, retention, correction, export, deletion | P2 onwards |
-| API.md | Human-readable API guide generated alongside `backend/api/openapi.yaml` | P2 onwards |
+| DATA_PROTECTION.md | Uganda DPPA notices, lawful basis, retention, correction, export, deletion | P2 — delivered (retention awaiting A-006) |
+| API.md | Human-readable API guide generated alongside `backend/api/openapi.yaml` | P2 — delivered |
 | OPERATIONS_RUNBOOK.md | Daily/weekly/monthly routines, incident response, key rotation, restore | P9 |
 | USER_GUIDES/ | Plain-language guides per role | P10 |
 | VERIFICATION_REPORT.md | Command, date and output for every gate | P10 |
