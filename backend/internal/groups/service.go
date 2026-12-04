@@ -786,7 +786,7 @@ func (s *Service) AddMembership(ctx context.Context, actor rbac.Actor, groupID s
 			group.BranchID, nil,
 			map[string]any{
 				"group_id":  groupID,
-				"member_no": memberNo,
+				"member_id": memberID,
 				"joined_on": joinedOn.Format("2006-01-02"),
 			}, ""); err != nil {
 			return err
@@ -1128,8 +1128,8 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, requestID, actorID stri
 		Action:      action,
 		EntityType:  entityType,
 		EntityID:    entityID,
-		Before:      before,
-		After:       after,
+		Before:      audit.Redact(before),
+		After:       audit.Redact(after),
 		Reason:      reason,
 		Channel:     "api",
 	})

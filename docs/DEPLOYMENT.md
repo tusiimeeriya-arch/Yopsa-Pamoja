@@ -71,6 +71,47 @@ the API's environment as owner access. The API refuses to start if
 `ADMIN_DATABASE_URL`, `PGPASSWORD`, `POSTGRES_PASSWORD` or another owner
 credential is in its environment (see `server/src/prodGuards.js`).
 
+### Two application stacks in this repository
+
+Two independent stacks share the `pamoja` database name but not a schema or a
+migration ledger:
+
+| Stack | Code | Schema | Migration files | Ledger | Migrate runner |
+|---|---|---|---|---|---|
+| Deployed Node API + web | `server/`, `web/` | `public` | `server/migrations/NNNN_name.sql` | `pamoja_migrations.schema_migrations` | `node src/migrate.js` |
+| Go service (P1/P2 rewrite) | `backend/` | `pamoja` | `backend/db/migrations/NNNNNN_name.up.sql` | `public.schema_migrations` | `psql` loop over `*.up.sql` |
+
+The two runners read disjoint directories and write different ledgers, so
+`0003_force_password_change.sql` (Node) and `000003_p2_registration` (Go) cannot
+collide or be applied out of order. `000003` and `000004` apply only to the Go
+stack, which is not the stack this runbook deploys.
+
+### Applying `000003` (P2 registration) — Go service only
+
+Do not run this on the Node staging stack. When the Go service is deployed:
+
+1. **Back up first.** Take a `pg_dump` of the database and confirm the file is
+   non-empty and readable before touching the schema:
+   `docker compose --project-name pamoja --env-file /opt/pamoja/.env.production \
+     -f deploy/docker-compose.prod.yml exec -T postgres \
+     pg_dump -U pamoja_owner -Fc pamoja > /tmp/pamoja-pre-000003.dump`
+   Record the size and SHA-256. Do not continue if the dump is empty.
+2. **Run the one-shot migrate service and confirm it exits 0.**
+   `docker compose ... run --rm --no-deps -T migrate; echo "exit=$?"` must print
+   `exit=0`, and the log must show `applying …/000003_p2_registration.up.sql`
+   (and `000004_p2_registration_hardening.up.sql`). The service applies every
+   `*.up.sql` in sorted order; it never applies a `.down.sql`.
+3. **Rebuild both images on the same commit.** The API and the web client ship
+   the registration endpoints together:
+   `docker compose ... build --pull api web && docker compose ... up -d api web`.
+4. Confirm `SELECT max(version) FROM public.schema_migrations` is `4` and
+   `/readyz` reports `schema: ok`.
+
+The `000003` down migration drops every registration row. It is for throwaway
+databases only and must never be run on staging or production with real member
+data. `scripts/deploy.sh` and both compose `migrate` services apply `*.up.sql`
+files only.
+
 ---
 
 ## 2. Prerequisites
