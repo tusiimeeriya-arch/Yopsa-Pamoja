@@ -101,6 +101,10 @@ Do not run this on the Node staging stack. When the Go service is deployed:
    `exit=0`, and the log must show `applying …/000003_p2_registration.up.sql`
    (and `000004_p2_registration_hardening.up.sql`). The service applies every
    `*.up.sql` in sorted order; it never applies a `.down.sql`.
+   That `applying …` line is printed by the Go/dev migrate runner in
+   `deploy/docker-compose.dev.yml` (a `psql` loop over `backend/db/migrations`).
+   The production `migrate` service runs `node src/migrate.js` over
+   `server/migrations` and will not print it.
 3. **Rebuild both images on the same commit.** The API and the web client ship
    the registration endpoints together:
    `docker compose ... build --pull api web && docker compose ... up -d api web`.
