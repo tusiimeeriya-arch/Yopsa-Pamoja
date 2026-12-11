@@ -9,6 +9,9 @@ import { createTask, groupMembers, groupOr404, membershipAt, notify } from './co
 import { hasRole, requireGroupRole, requireRole } from '../authz.js';
 
 const CATEGORIES = ['loan_repayment', 'savings', 'shares', 'fines', 'subscriptions', 'social_fund', 'other'];
+// R-PY-8: only independent source evidence confirms a receipt. A screenshot on
+// its own does not, so it stays pending until the statement is checked.
+const EVIDENCE_TYPES = ['bank_statement', 'mobile_money_statement', 'provider_receipt', 'deposit_slip', 'screenshot', 'other'];
 
 export async function recordPaymentEntry(caller, input) {
   return tx(async (client) => {
@@ -95,19 +98,25 @@ export async function recordReceipt(caller, input) {
     const sourceRef = str(input.sourceRef, 'Source reference', { max: 120 });
     const destination = str(input.destination, 'Destination', { max: 120 });
     const channel = oneOf(input.channel || 'bank', ['bank', 'cash', 'mobile_money'], 'Channel');
+    const evidenceType = oneOf(input.evidenceType || 'other', EVIDENCE_TYPES, 'Evidence type');
     const evidenceRef = str(input.evidenceRef, 'Evidence reference', { max: 200 });
     const submissionId = input.submissionId ? str(input.submissionId, 'Submission', { max: 60 }) : null;
+    // A screenshot alone is not independent evidence: the receipt is stored but
+    // stays unconfirmed, so it can never settle a submission on its own.
+    const confirmed = evidenceType !== 'screenshot';
     return withIdempotency(client, caller, input.idempotencyKey, 'recordReceipt', {
-      groupId: group.id, amount: value, receiptDate, sourceRef, channel, submissionId,
+      groupId: group.id, amount: value, receiptDate, sourceRef, channel, evidenceType, submissionId,
     }, async () => {
       const r = await client.query(
-        `INSERT INTO receipts (group_id, submission_id, amount, receipt_date, source_ref, destination, channel, evidence_ref, recorded_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-        [group.id, submissionId, value, receiptDate, sourceRef, destination, channel, evidenceRef, caller.user.id],
+        `INSERT INTO receipts (group_id, submission_id, amount, receipt_date, source_ref, destination, channel, evidence_ref,
+           evidence_type, status, source_verified_by, source_verified_at, recorded_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+        [group.id, submissionId, value, receiptDate, sourceRef, destination, channel, evidenceRef,
+          evidenceType, confirmed ? 'confirmed' : 'pending_source_check', confirmed ? caller.user.id : null, confirmed ? new Date() : null, caller.user.id],
       );
       await writeAudit(client, caller, {
         action: 'receipt.record', entity: 'Receipt', entityId: r.rows[0].id,
-        after: { amount: value, channel, sourceRef }, scopeType: 'Group', scopeId: group.id,
+        after: { amount: value, channel, sourceRef, evidenceType, status: r.rows[0].status }, scopeType: 'Group', scopeId: group.id,
       });
       return { receipt: r.rows[0] };
     });
@@ -310,6 +319,26 @@ export async function approveCorrection(caller, input) {
     await writeAudit(client, caller, { action: 'correction.approve', entity: 'Correction', entityId: c.id, before: { [c.field]: c.original_value }, after: { [c.field]: c.new_value }, reason: c.reason, scopeType: 'Group', scopeId: group.id });
     return { correction: { ...c, status: 'approved' } };
   });
+}
+
+/**
+ * R-PY-9: an inbound bank or mobile-money message is recorded once. The
+ * provider's own message id is the key, so a repeated delivery — device retry
+ * or provider redelivery — returns the original event instead of posting again.
+ */
+export async function recordProviderEvent(caller, input) {
+  requireRole(caller, ['verifier', 'it_admin']);
+  const provider = oneOf(input.provider, ['bank', 'mobile_money'], 'Provider');
+  const messageId = str(input.providerMessageId, 'Provider message id', { max: 200 });
+  const payload = input.payload && typeof input.payload === 'object' ? input.payload : {};
+  const inserted = (await q(
+    `INSERT INTO provider_events (provider, provider_message_id, payload) VALUES ($1,$2,$3)
+     ON CONFLICT (provider, provider_message_id) DO NOTHING RETURNING *`,
+    [provider, messageId, payload],
+  )).rows[0];
+  if (inserted) return { duplicate: false, event: inserted };
+  const existing = (await q('SELECT * FROM provider_events WHERE provider=$1 AND provider_message_id=$2', [provider, messageId])).rows[0];
+  return { duplicate: true, event: existing };
 }
 
 export async function memberPaymentView(caller) {

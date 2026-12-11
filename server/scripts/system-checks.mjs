@@ -47,12 +47,34 @@ async function main() {
   console.log('='.repeat(100));
   console.log(`${body.passed} passed, ${body.failed} failed, ${body.total} total (tag ${body.tag})`);
   // CI floor: a check may be added, but silently removing one must fail the run.
-  const MIN = Number(process.env.MIN_SYSTEM_CHECKS || 35);
+  const MIN = Number(process.env.MIN_SYSTEM_CHECKS || 39);
   if (body.total < MIN) {
     console.error(`expected at least ${MIN} system checks, got ${body.total}`);
     process.exitCode = 1;
   }
   if (body.failed) process.exitCode = 1;
+
+  // Launch gate (R-LA-11): a data leak, a duplicate financial event or a
+  // materially wrong balance blocks launch. These money and access checks must
+  // pass, not merely exist. LAUNCH_GATE_IDS adds ids (used to prove the gate
+  // itself fails when a required check does not pass).
+  const LAUNCH_GATE = [
+    'idempotency', 'allocation_cap_db', 'locked_entry_db', 'payment_controls',
+    'loan_controls', 'loan_approval_authority', 'loan_borrower_structure',
+    'receipt_source_evidence', 'provider_message_dedup', 'cash_three_steps',
+    'self_verification', 'disburser_separation', 'audit_append_only_db', 'audit_chain',
+  ];
+  if (process.env.LAUNCH_GATE === '1') {
+    const extra = String(process.env.LAUNCH_GATE_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const byId = new Map(body.results.map((r) => [r.id, r.status]));
+    const missing = [...LAUNCH_GATE, ...extra].filter((id) => byId.get(id) !== 'PASS');
+    if (missing.length) {
+      console.error(`launch gate failed: ${missing.join(', ')}`);
+      process.exitCode = 1;
+    } else {
+      console.log(`launch gate: PASS (${LAUNCH_GATE.length + extra.length} money and access checks)`);
+    }
+  }
 }
 
 main()

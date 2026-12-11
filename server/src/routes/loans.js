@@ -4,7 +4,8 @@ import { requireCaller, hasRole, isAdmin } from '../authz.js';
 import { asyncHandler } from '../util.js';
 import { forbidden, notFound } from '../errors.js';
 import { guardOtp } from '../otpGuard.js';
-import { changeLoanMaterial, createLoanApplication, performanceProfile, recordDisbursement, transitionLoan } from '../services/loans.js';
+import { approvalPlan, changeLoanMaterial, createLoanApplication, performanceProfile, recordDisbursement, transitionLoan } from '../services/loans.js';
+import { policy } from '../config.js';
 import { createMemberLoan, listMemberLoans, settleMemberLoan } from '../services/memberLoans.js';
 import { canAccessGroup, visibleGroups } from './groups.js';
 
@@ -42,13 +43,18 @@ router.get('/loans/:id', asyncHandler(async (req, res) => {
     performanceProfile(group.id),
     q('SELECT * FROM mock_ledger_accounts WHERE group_id=$1', [group.id]),
   ]);
+  const authority = await policy('loans.approval_authority');
+  const approvalsRequired = approvalPlan(authority, Number(loan.amount)).length;
+  const approvalsGiven = steps.rows.filter((s) => s.step === 'approve' && s.decision === 'recorded').length;
   res.json({
     loan, group, steps: steps.rows, guarantors: guarantors.rows, disbursements: disbursements.rows,
     profile, ledger: ledger.rows[0] || null,
+    approval: { required: approvalsRequired, given: approvalsGiven },
     permissions: {
       canTransition: hasRole(caller, ['credit_approver', 'field_officer', 'chairperson', 'verifier'], { groupId: group.id, branchId: group.branch_id }),
       isChairperson: hasRole(caller, ['chairperson'], { groupId: group.id, branchId: group.branch_id }),
       isCreditApprover: hasRole(caller, ['credit_approver'], { groupId: group.id, branchId: group.branch_id }),
+      isFieldOfficer: hasRole(caller, ['field_officer'], { groupId: group.id, branchId: group.branch_id }),
       isVerifier: hasRole(caller, ['verifier'], { groupId: group.id, branchId: group.branch_id }),
     },
   });

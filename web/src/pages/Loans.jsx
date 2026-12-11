@@ -13,7 +13,7 @@ function fileToBase64(file) {
   });
 }
 
-const EMPTY = { groupId: '', product: 'group_loan', amount: '', purpose: '', termMonths: 12, repaymentSource: '', existingDebts: 0, cashFlow: '', memberAllocation: '', security: '', guarantees: '', guarantorPersonId: '', guarantorAmount: '', guarantorEvidence: '' };
+const EMPTY = { groupId: '', product: 'group_loan', amount: '', purpose: '', termMonths: 12, repaymentSource: '', existingDebts: 0, cashFlow: '', memberAllocation: '', security: '', guarantees: '', borrowerType: 'group', liabilityStructure: '', guarantorPersonId: '', guarantorAmount: '', guarantorEvidence: '' };
 
 export default function Loans() {
   const [data, setData] = useState(null);
@@ -62,6 +62,7 @@ export default function Loans() {
         groupId: form.groupId, product: form.product, amount: Number(form.amount), purpose: form.purpose,
         termMonths: Number(form.termMonths), repaymentSource: form.repaymentSource, existingDebts: Number(form.existingDebts || 0),
         cashFlow: form.cashFlow, memberAllocation: form.memberAllocation, security: form.security, guarantees: form.guarantees,
+        borrowerType: form.borrowerType, liabilityStructure: form.liabilityStructure,
         resolutionRef: resDoc.file.id, quorumEvidenceRef: qDoc.file.id,
         guarantors: form.guarantorPersonId && form.guarantorAmount ? [{ personId: form.guarantorPersonId, amount: Number(form.guarantorAmount), evidenceRef: form.guarantorEvidence || 'Guarantee form' }] : [],
         idempotencyKey: crypto.randomUUID(),
@@ -98,6 +99,8 @@ export default function Loans() {
         <form onSubmit={create}>
           <div className="form-grid">
             <Field label="Group" htmlFor="l-group"><select id="l-group" className="input" value={form.groupId} onChange={(e) => setForm((f) => ({ ...f, groupId: e.target.value }))} required>{data?.groups?.map((g) => <option key={g.id} value={g.id}>{g.name} · {g.type}</option>)}</select></Field>
+            <Field label="Borrower" htmlFor="l-borrower"><select id="l-borrower" className="input" value={form.borrowerType} onChange={(e) => setForm((f) => ({ ...f, borrowerType: e.target.value }))} required><option value="group">The group</option><option value="joint">The group with named members</option></select></Field>
+            <div className="full"><Field label="Liability structure (as stated in the group resolution)" htmlFor="l-liability"><textarea id="l-liability" className="input" value={form.liabilityStructure} onChange={(e) => setForm((f) => ({ ...f, liabilityStructure: e.target.value }))} required minLength={10} placeholder="For example: the group and the named members are jointly liable" /></Field></div>
             <Field label="Amount (UGX)" htmlFor="l-amount"><input id="l-amount" className="input" type="number" min="1" value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} required /></Field>
             <Field label="Term (months)" htmlFor="l-term"><input id="l-term" className="input" type="number" min="1" max="24" value={form.termMonths} onChange={(e) => setForm((f) => ({ ...f, termMonths: e.target.value }))} required /></Field>
             <Field label="Existing debts (UGX)" htmlFor="l-debts"><input id="l-debts" className="input" type="number" min="0" value={form.existingDebts} onChange={(e) => setForm((f) => ({ ...f, existingDebts: e.target.value }))} /></Field>
@@ -114,8 +117,8 @@ export default function Loans() {
             <Field label="Guarantor" htmlFor="l-gperson"><select id="l-gperson" className="input" value={form.guarantorPersonId} onChange={(e) => setForm((f) => ({ ...f, guarantorPersonId: e.target.value }))}><option value="">None</option></select></Field>
             <Field label="Guarantee amount" htmlFor="l-gamount"><input id="l-gamount" className="input" type="number" min="0" value={form.guarantorAmount} onChange={(e) => setForm((f) => ({ ...f, guarantorAmount: e.target.value }))} /></Field>
           </div>
-          <div className="alert info small">Only the group chairperson or an authorised representative with valid leadership authority can bind the group. Approval is not disbursement.</div>
-          <div className="row end"><button type="button" className="btn btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn" disabled={busy || !form.groupId || !form.amount || !form.purpose}>{busy ? 'Creating…' : 'Create draft application'}</button></div>
+          <div className="alert info small">Only the group chairperson or an authorised representative with valid leadership authority can bind the group. The liability structure must be stated: a collective guarantee is never assumed. Approval is not disbursement.</div>
+          <div className="row end"><button type="button" className="btn btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn" disabled={busy || !form.groupId || !form.amount || !form.purpose || form.liabilityStructure.trim().length < 10}>{busy ? 'Creating…' : 'Create draft application'}</button></div>
         </form>
       </Modal>
     </div>

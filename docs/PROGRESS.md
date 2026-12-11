@@ -125,3 +125,34 @@ Analysis only. No application code changed. Matrix: `docs/REQUIREMENTS_TRACEABIL
 | 8 | Open the Pass 1 pull request and stop | done | This branch. No fixes started. |
 
 Resume point if capacity runs out: Pass 2, P-A group, starting with R-RB-2 (legal-entity scope), R-LN-5 (borrower/liability structure), R-LN-8 (approval authorities), R-PY-8/R-PY-9, R-AR-1/R-AR-2.
+
+## Pass 8 — Concept compliance, Pass 2: P-A money and access (branch `compliance-testing-pass`)
+
+Closes the P-A rows that can be implemented without inventing a policy value.
+Matrix (`docs/REQUIREMENTS_TRACEABILITY.md`) and `docs/requirements.json` updated:
+**50 COMPLETE AND TESTED, 44 COMPLETE NOT YET TESTED, 35 PARTIAL, 5 MISSING,
+2 DECISION NEEDED** (was 42 / 44 / 41 / 7 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Approval authorities enforced (R-LN-6, R-LN-8) | done | `approvalPlan()` in `server/src/services/loans.js` reads `loans.approval_authority`: one `credit_approver` to the credit limit, two distinct credit approvers to the committee limit, plus a `management` co-approval above it. Each approval stores `approval_steps.actor_role`; the same person cannot approve twice; a material change marks earlier approvals `superseded`. `CHK:loan_approval_authority`: `committee first=OperationsReview/1of2 repeatBlocked=true second=Approved managementTier afterCommittee=OperationsReview final=Approved/3of3`. Values still proposed (A-011, A-012). |
+| 2 | Borrower and liability structure recorded (R-LN-5) | done | Migration `0004_money_controls.sql`: `borrower_type` (group/member/joint), `borrower_person_id`, `liability_structure`. An application without a stated liability structure is refused, and a named member borrower must be an active member. `CHK:loan_borrower_structure`: `noLiability=true wrongBorrower=true recorded=joint/true`. |
+| 3 | Borrower verification before approval (R-LN-7) | done | The officer appraisal records `borrower_verified_by/at/ref`; `approve` refuses until it exists. `CHK:loan_borrower_structure`: `unverifiedApproveBlocked=true`. Guarantor threshold unchanged (A-010 value still proposed). |
+| 4 | Independent receipt evidence (R-PY-8) | done | `receipts.evidence_type`; a screenshot-only receipt is stored `pending_source_check` and is excluded from verification totals; a confirming receipt records `source_verified_by/at`. `CHK:receipt_source_evidence`: `screenshotStatus=pending_source_check verifyWithScreenshot=difference/0 statementStatus=confirmed statementSourceVerified=true verifyWithStatement=verified`. |
+| 5 | Repeated provider message deduplicated (R-PY-9) | done | `provider_events` keyed `(provider, provider_message_id)`; `POST /api/payments/provider-events` returns the stored event on redelivery. `CHK:provider_message_dedup`: `firstDuplicate=false secondDuplicate=true sameEvent=true stored=1`. |
+| 6 | Automated launch gate (R-LA-11) | done | `LAUNCH_GATE=1` in `server/scripts/system-checks.mjs`, set in `.github/workflows/verify.yml`: 14 named money/access checks must PASS. `launch gate: PASS (14 money and access checks)`; with an unmet id: `launch gate failed: not_a_check` `exit=1`. |
+| 7 | Re-run every suite | done | `IN-APP SYSTEM CHECKS: 39 passed, 0 failed, 39 total` (35 + 4 new); `NEGATIVE TESTS: 16 passed, 0 failed`; `npm test` `# tests 20 / # pass 20 / # fail 0`; demo-row safety `5→5, 19→19, 4→4, 14→14, 13→13`. CI floor raised to `MIN_SYSTEM_CHECKS: '39'`. |
+| 8 | Migration and schema snapshot | done | `server/migrations/0004_money_controls.sql`; `scripts/build-schema.sh` regenerated `server/src/schema.sql`; the sandbox database was upgraded in place with the same file (the preview `migrate` service applies `schema.sql` only on a fresh database). App-role privileges: `provider_events INSERT=t`, new columns `UPDATE/INSERT=t`. |
+| 9 | Preview step-up codes | done (config queued) | The preview API now runs with `OTP_ON_SCREEN=1` so a sandbox user can complete the step-up prompt (the SMS stub cannot deliver). Without it every sensitive action fails closed with `OTP_DELIVERY_UNAVAILABLE`. Config validation is queued; it is sandbox-only and must never be set in a deployed environment. |
+| 10 | Web client | done | Loans form asks for the borrower and liability structure; loan screen shows them, the verification, and "approvals recorded: n of m"; receipts form asks for the evidence type and warns that a screenshot alone stays pending. |
+
+**Not closed in this pass, with the reason:**
+
+- **R-RB-2** legal-entity scope — needs the A-001 decision (one entity vs several). Branch and group scopes are enforced and tested.
+- **R-AR-1** — a second Go backend and a Flutter client remain in the repository, unwired. Removing or archiving them is a repository decision, not a code fix.
+- **R-AR-2** — the ledger adapter is still a mock; a real Alogsys interface skeleton needs vendor endpoints (A-023).
+- **R-OF-4** — device drafts are plain `localStorage`; encrypting them is a client change to schedule with the offline work (P-B).
+- **R-SC-2 / R-LA-9** — a restore drill against real object storage and the offline age key cannot run in this sandbox.
+
+Resume point: Pass 2 continued with the P-B workflow rows, then Pass 3 (an
+automated test for every function).

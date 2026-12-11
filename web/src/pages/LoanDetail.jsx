@@ -16,6 +16,7 @@ export default function LoanDetail() {
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState(null);
   const [reason, setReason] = useState('');
+  const [verifyRef, setVerifyRef] = useState('');
   const [disb, setDisb] = useState({ amount: '', disbursedOn: new Date().toISOString().slice(0, 10) });
   const [change, setChange] = useState({ amount: '', termMonths: '', purpose: '', reason: '' });
   const online = navigator.onLine;
@@ -29,13 +30,13 @@ export default function LoanDetail() {
     catch (err) { toast(err.message, 'error'); }
     finally { setBusy(false); }
   };
-  const transition = (action) => run(() => runSensitive(() => post(`/loans/${id}/transition`, { action, reason }), ['approve', 'decline'].includes(action) ? 'approve' : 'sensitive'), 'Status updated and audited.');
+  const transition = (action, extra = {}) => run(() => runSensitive(() => post(`/loans/${id}/transition`, { action, reason, ...extra }), ['approve', 'decline'].includes(action) ? 'approve' : 'sensitive'), 'Status updated and audited.');
   const disburse = (e) => { e.preventDefault(); run(() => runSensitive(() => post(`/loans/${id}/disburse`, { amount: Number(disb.amount), disbursedOn: disb.disbursedOn, idempotencyKey: crypto.randomUUID() }), 'disburse'), 'Disbursement recorded by Finance.'); };
   const material = (e) => { e.preventDefault(); run(() => patch(`/loans/${id}`, { amount: change.amount ? Number(change.amount) : undefined, termMonths: change.termMonths ? Number(change.termMonths) : undefined, purpose: change.purpose || undefined, reason: change.reason }), 'Material change recorded.'); };
 
   if (!data && !error) return <Loading rows={4} />;
   if (error) return <ErrorBox error={error} />;
-  const { loan, group, steps, guarantors, disbursements, profile, ledger, permissions } = data;
+  const { loan, group, steps, guarantors, disbursements, profile, ledger, permissions, approval } = data;
   const stepIndex = FLOW.indexOf(loan.status);
   return (
     <div>
@@ -57,13 +58,14 @@ export default function LoanDetail() {
           {!['Disbursed', 'Declined', 'Withdrawn'].includes(loan.status) && permissions.isChairperson && <button className="btn btn-secondary" disabled={busy} onClick={() => setModal('withdraw')}>Withdraw</button>}
           {!['Disbursed', 'Declined', 'Withdrawn'].includes(loan.status) && <button className="btn btn-secondary" onClick={() => setModal('change')}>Material change</button>}
         </div>
+        {loan.status === 'OperationsReview' && approval && <p className="small muted mt-2">Approvals recorded: {approval.given} of {approval.required} required for this amount.</p>}
         {!online && <div className="alert warn">You are offline. Approval, decline and disbursement need the server.</div>}
         <p className="small muted mt-2">Operations review is mandatory. Approval is not disbursement: only Finance, a different person, can record it. Only confirmed disbursements count as loans advanced.</p>
       </Card>
 
       <div className="grid grid-2 mt-2">
         <Card title="Application">
-          <Summary items={[['Purpose', loan.purpose], ['Repayment source', loan.repayment_source], ['Existing debts', money(loan.existing_debts)], ['Cash flow', loan.cash_flow || '—'], ['Member allocation', loan.member_allocation || '—'], ['Security', loan.security || '—'], ['Guarantees', loan.guarantees || '—'], ['Authorised representative', loan.authorised_person_id ? 'Recorded' : '—'], ['Approved', loan.approved_at ? dateTime(loan.approved_at) : '—'], ['Accepted', loan.accepted_at ? dateTime(loan.accepted_at) : '—']]} />
+          <Summary items={[['Borrower', { group: 'The group', member: 'A named member', joint: 'The group with named members' }[loan.borrower_type] || '—'], ['Liability structure', loan.liability_structure || '—'], ['Borrower verified', loan.borrower_verified_at ? `${dateTime(loan.borrower_verified_at)} · ${loan.borrower_verification_ref || ''}` : 'Not yet'], ['Purpose', loan.purpose], ['Repayment source', loan.repayment_source], ['Existing debts', money(loan.existing_debts)], ['Cash flow', loan.cash_flow || '—'], ['Member allocation', loan.member_allocation || '—'], ['Security', loan.security || '—'], ['Guarantees', loan.guarantees || '—'], ['Authorised representative', loan.authorised_person_id ? 'Recorded' : '—'], ['Approved', loan.approved_at ? dateTime(loan.approved_at) : '—'], ['Accepted', loan.accepted_at ? dateTime(loan.accepted_at) : '—']]} />
         </Card>
         <Card title="Transparent performance profile" sub="Not a numeric credit score.">
           <Summary items={[['Attendance', pct(profile.attendance.percent)], ['Completed cycles', profile.completedCycles], ['Outstanding principal', money(profile.outstandingPrincipal)], ['Arrears days', profile.arrearsDays], ['Open disputes', profile.openDisputes], ['Posted submissions', `${profile.verifiedRepaymentBehaviour.postedSubmissions} of ${profile.verifiedRepaymentBehaviour.totalSubmissions}`], ['Data completeness', Object.entries(profile.dataCompleteness).map(([k, v]) => `${k}: ${v ? 'yes' : 'no'}`).join(', ')]]} />
@@ -86,7 +88,7 @@ export default function LoanDetail() {
       <Modal open={!!modal} onClose={() => setModal(null)} title={modal === 'disburse' ? 'Record disbursement' : modal === 'change' ? 'Material change' : 'Record a decision'}>
         {modal === 'disburse' ? <form onSubmit={disburse}><Field label="Amount (UGX)"><input className="input" type="number" min="1" value={disb.amount} onChange={(e) => setDisb((d) => ({ ...d, amount: e.target.value }))} required /></Field><Field label="Disbursement date"><input className="input" type="date" value={disb.disbursedOn} onChange={(e) => setDisb((d) => ({ ...d, disbursedOn: e.target.value }))} required /></Field><div className="alert warn small">You must be Finance and a different person from the approver. This creates a Disbursement and a ledger entry.</div><div className="row end"><button type="button" className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button><button className="btn" disabled={busy}>Confirm disbursement</button></div></form>
           : modal === 'change' ? <form onSubmit={material}><Field label="New amount (optional)"><input className="input" type="number" min="1" value={change.amount} onChange={(e) => setChange((c) => ({ ...c, amount: e.target.value }))} /></Field><Field label="New term (months, optional)"><input className="input" type="number" min="1" max="24" value={change.termMonths} onChange={(e) => setChange((c) => ({ ...c, termMonths: e.target.value }))} /></Field><Field label="New purpose (optional)"><input className="input" value={change.purpose} onChange={(e) => setChange((c) => ({ ...c, purpose: e.target.value }))} /></Field><Field label="Reason"><input className="input" value={change.reason} onChange={(e) => setChange((c) => ({ ...c, reason: e.target.value }))} required /></Field><div className="alert warn small">A material change after approval returns the application to Operations review and clears the approval.</div><div className="row end"><button type="button" className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button><button className="btn" disabled={busy}>Record change</button></div></form>
-            : <form onSubmit={(e) => { e.preventDefault(); transition(modal); }}><p className="small">Record the decision for <strong>{modal}</strong>. {['approve', 'decline'].includes(modal) ? 'You will be asked to confirm your password.' : ''}</p><Field label="Reason (optional)"><textarea className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field><div className="row end"><button type="button" className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button><button className={`btn ${modal === 'decline' ? 'btn-danger' : ''}`} disabled={busy}>Record</button></div></form>}
+            : <form onSubmit={(e) => { e.preventDefault(); transition(modal, modal === 'appraise' ? { borrowerVerificationRef: verifyRef } : {}); }}><p className="small">Record the decision for <strong>{modal}</strong>. {['approve', 'decline'].includes(modal) ? 'You will be asked to confirm your password.' : ''}</p>{modal === 'appraise' && <Field label="Borrower verification reference"><input className="input" value={verifyRef} onChange={(e) => setVerifyRef(e.target.value)} required minLength={3} /></Field>}<Field label="Reason (optional)"><textarea className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field><div className="row end"><button type="button" className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button><button className={`btn ${modal === 'decline' ? 'btn-danger' : ''}`} disabled={busy || (modal === 'appraise' && verifyRef.length < 3)}>Record</button></div></form>}
       </Modal>
     </div>
   );

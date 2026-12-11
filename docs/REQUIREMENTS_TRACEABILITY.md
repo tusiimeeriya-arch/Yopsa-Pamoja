@@ -1,6 +1,10 @@
 # Yopsa Pamoja — Concept Compliance Traceability Matrix
 
-**Pass 1 of 4 — analysis only. No application code was changed in this pass.**
+**Pass 1 of 4 — analysis only; no application code was changed in that pass.**
+**Pass 2 (this revision) closed the P-A money/access gaps: R-MD-4, R-PY-8, R-PY-9,
+R-LN-5, R-LN-6, R-LN-7, R-LN-8 and R-LA-11 moved to COMPLETE AND TESTED. The
+statuses and counts below reflect that; rows not yet revisited still carry their
+Pass 1 judgement.**
 
 | | |
 |---|---|
@@ -26,7 +30,9 @@ Raw evidence (key lines):
 
 ```
 # in-app system checks (server/scripts/system-checks.mjs, run as the app role)
-35 passed, 0 failed, 35 total (tag SELFTEST-1796969271106)
+# Pass 2 re-run with the launch gate on:
+39 passed, 0 failed, 39 total (tag SELFTEST-1796969965550)
+launch gate: PASS (14 money and access checks)
 
 # negative tests (server/scripts/negative-tests.mjs, real HTTP as seeded users)
 16 passed, 0 failed
@@ -57,10 +63,10 @@ Test-id vocabulary used below:
 
 | Status | Count |
 |---|---|
-| COMPLETE AND TESTED | 42 |
+| COMPLETE AND TESTED | 50 |
 | COMPLETE, NOT YET TESTED | 44 |
-| PARTIAL | 41 |
-| MISSING | 7 |
+| PARTIAL | 35 |
+| MISSING | 5 |
 | DECISION NEEDED | 2 |
 | **Total** | **136** |
 
@@ -107,7 +113,7 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-MD-1 | Registration: group types, member roster, demographics, leadership appointments, consent, documents, branch… | COMPLETE, NOT YET TESTED | server/src/routes/groups.js; persons/memberships/leaderships/file_objects tables. | none |
 | R-MD-2 | Meetings: schedule, attendance, percentages, minutes, comments, actions, policy-permitted images. | COMPLETE, NOT YET TESTED | server/src/routes/meetings.js; server/src/services/attendance.js. | none |
 | R-MD-3 | Payments: individual entries, categories, locked submissions, received funds, reconciliation, verification,… | COMPLETE AND TESTED | server/src/services/payments.js; server/src/services/cash.js; web/src/pages/Payments.jsx. | CHK:payment_controls; CHK:payment_shortage; CHK:correction_separation; CHK:cash_three_steps |
-| R-MD-4 | Group borrowing: application, resolution, appraisal, Operations review, approval, offer, confirmed disburse… | PARTIAL | server/src/services/loans.js; server/src/routes/loans.js. | CHK:loan_controls; CHK:disbursement_ops; CHK:disburser_separation |
+| R-MD-4 | Group borrowing: application, resolution, appraisal, Operations review, approval, offer, confirmed disburse… | COMPLETE AND TESTED | server/src/services/loans.js (borrower type + liability structure, recorded borrower verification, approval plan from `loans.approval_authority`); server/src/routes/loans.js. | CHK:loan_controls; CHK:loan_approval_authority; CHK:loan_borrower_structure; CHK:disbursement_ops; CHK:disburser_separation; NEG:8; NEG:9 |
 | R-MD-5 | Learning: videos, PDFs and short lessons, basic search, assignments, completion history. | COMPLETE, NOT YET TESTED | learning_items/assignments/progress (schema.sql:440-471); server/src/routes/support.js;… | none |
 | R-MD-6 | Dashboards: group and member totals, demographics, disbursement, outstanding balances, arrears, performance… | PARTIAL | server/src/services/dashboard.js; web/src/pages/Dashboard.jsx. | CHK:dashboard_totals |
 | R-MD-7 | Back office: queues, scoped permissions, disputes, reports, audit trail, configuration, integration excepti… | PARTIAL | web/src/pages/Admin.jsx; server/src/routes/admin.js; payments queues route. | NEG:4 IT Admin verifying and approving; NEG:14 Staff user creation is IT Admin only |
@@ -138,8 +144,8 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-PY-5 | One receipt supports multiple allocations; total allocations never exceed confirmed funds. | COMPLETE AND TESTED | allocateReceipt + enforce_allocation_cap trigger. | CHK:allocation_cap; CHK:allocation_cap_db; NEG:5 Forged ids and amounts |
 | R-PY-6 | Shortage example: 10 x UGX 20,000 submitted, UGX 180,000 received shows a UGX 20,000 difference, blocks ful… | COMPLETE AND TESTED | verifySubmission difference + resolveDifference receipt/partial modes (payments.js:117-… | CHK:payment_shortage |
 | R-PY-7 | Separate loan repayments, savings, shares, fines, subscriptions, other contributions; internal group money … | COMPLETE AND TESTED | category enum validated on entries and allocations; member_loans kept separate. | CHK:member_loans_separate; CHK:payment_controls |
-| R-PY-8 | Receipts checked against independent source evidence; a screenshot alone is not enough. | PARTIAL | recordReceipt requires unique sourceRef and mandatory evidenceRef; UI copy states a scr… | CHK:payment_controls |
-| R-PY-9 | No duplicates or repeated posting on device retry or repeated provider message. | PARTIAL | withIdempotency on every payment write; posted submissions cannot be re-posted. | CHK:idempotency; NEG:6 Replayed request |
+| R-PY-8 | Receipts checked against independent source evidence; a screenshot alone is not enough. | COMPLETE AND TESTED | recordReceipt (server/src/services/payments.js) requires a unique sourceRef, an evidenceRef and an evidence_type; a screenshot-only receipt is stored `pending_source_check` and never counts towards verification; a confirming receipt records source_verified_by/at. Receipts form offers the evidence type and warns on screenshot. | CHK:receipt_source_evidence; CHK:payment_controls |
+| R-PY-9 | No duplicates or repeated posting on device retry or repeated provider message. | COMPLETE AND TESTED | withIdempotency on every payment write; posted submissions cannot be re-posted; provider_events stores an inbound bank/mobile-money message once, keyed on (provider, provider_message_id) — POST /api/payments/provider-events returns the original event on redelivery. | CHK:idempotency; CHK:provider_message_dedup; NEG:6 Replayed request |
 | R-PY-10 | Submitted and verified entries are locked; corrections use linked versions, reversals or adjustments with i… | COMPLETE AND TESTED | payment_entry_guard trigger; requestCorrection/approveCorrection (payments.js:269-308). | CHK:locked_entry_db; CHK:correction_separation |
 | R-PY-11 | Verification succeeds but posting fails: Posting pending and a Finance exception. | COMPLETE AND TESTED | postToLedger catch path (payments.js:238-264). | CHK:posting_failure |
 | R-PY-12 | Controlled cash receipt, handover and deposit reconciliation for authorised collectors. | COMPLETE AND TESTED | server/src/services/cash.js; cash_reconciliation_guard trigger. | CHK:cash_three_steps; CHK:cash_readonly_management |
@@ -150,10 +156,10 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-LN-2 | Internal member-loan requests are a separate workflow. | COMPLETE AND TESTED | member_loans table + services/memberLoans.js + /member-loans routes. | CHK:member_loans_separate |
 | R-LN-3 | Application captures product, amount, purpose, term, repayment source, existing debts, cash flow, member al… | COMPLETE, NOT YET TESTED | loan_applications columns (schema.sql:350-373); Loans.jsx form. | none |
 | R-LN-4 | Attach group borrowing resolution, evidence of required quorum, authorised signatories. | PARTIAL | resolution_ref and quorum_evidence_ref mandatory at submit (loans.js:87); documents upl… | none |
-| R-LN-5 | The agreement identifies the actual borrower and liability structure; no assumed collective guarantee. | MISSING | None: no loan agreement entity, no liability-structure field, no statement of borrower … | none |
-| R-LN-6 | Chain: group authorisation, officer appraisal, mandatory Operations review, delegated approval or committee… | PARTIAL | TRANSITIONS (loans.js:12-23) with mandatory Operations review. | CHK:disbursement_ops; CHK:disburser_separation; NEG:9 Disbursing without Operations review |
-| R-LN-7 | Borrower verification, no self-approval, guarantor check for loans above UGX 500,000. | PARTIAL | loans.js:97-108 (self-approval, guarantor threshold). | CHK:loan_controls (noGuarantor); NEG:8 Approver approving their own application |
-| R-LN-8 | Product limits and approval authorities are current, configurable and approved. | PARTIAL | loans.product_limits versioned and enforced; loans.approval_authority defined in config… | CHK:loan_controls (over-limit) |
+| R-LN-5 | The agreement identifies the actual borrower and liability structure; no assumed collective guarantee. | COMPLETE AND TESTED | loan_applications.borrower_type ('group'/'member'/'joint'), borrower_person_id and liability_structure (migration 0004, server/src/services/loans.js); the application is refused without a stated liability structure, a named member borrower must be an active member, and the structure is shown on the loan screen. | CHK:loan_borrower_structure |
+| R-LN-6 | Chain: group authorisation, officer appraisal, mandatory Operations review, delegated approval or committee… | COMPLETE AND TESTED | TRANSITIONS (loans.js) with mandatory Operations review; delegated approval and committee decisions come from `loans.approval_authority` (approvalPlan): one credit approver to the credit limit, two distinct credit approvers to the committee limit, plus a management co-approval above it. Each approval records its actor role and no one approves twice. | CHK:loan_approval_authority; CHK:disbursement_ops; CHK:disburser_separation; NEG:9 |
+| R-LN-7 | Borrower verification, no self-approval, guarantor check for loans above UGX 500,000. | COMPLETE AND TESTED | loans.js: officer appraisal records borrower_verified_by/at/ref; approval is refused until that verification exists; self-approval and Operations-reviewer/approver separation; guarantor threshold from `loans.guarantor_threshold_ugx`. | CHK:loan_borrower_structure; CHK:loan_controls (noGuarantor); NEG:8 Approver approving their own application |
+| R-LN-8 | Product limits and approval authorities are current, configurable and approved. | COMPLETE AND TESTED | loans.product_limits versioned and enforced; loans.approval_authority is now read on every approval and enforced (loans.js approvalPlan), and a material change voids earlier approvals. The values themselves are still proposed for management sign-off (A-011, A-012). | CHK:loan_approval_authority; CHK:loan_controls (over-limit) |
 | R-LN-9 | Shows application status, responsible owner, pending requirements, decision history. | PARTIAL | status tracker + approval_steps trail (LoanDetail.jsx). | none |
 | R-LN-10 | Material changes after approval require re-approval; approval is not disbursement. | COMPLETE AND TESTED | changeLoanMaterial (loans.js:176-196); separate disbursements. | CHK:loan_controls (reapproval); CHK:disbursement_ops |
 | R-LN-11 | Repeat applications consider existing obligations and affordability; attendance alone does not justify lend… | PARTIAL | existing_debts captured and performance profile shown to the approver. | none |
@@ -203,7 +209,7 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-LA-8 | Explainable ranking. | COMPLETE AND TESTED | ranking.js components + policy version. | CHK:dashboard_totals (31 vs 30, top <= 10) |
 | R-LA-9 | Successful restore. | PARTIAL | scripts/restore-drill.sh with LIVE_COMPARE modes. | none |
 | R-LA-10 | Usable weak-network workflows. | MISSING | Offline drafts exist, but no throttled-network run. | none |
-| R-LA-11 | A data leak, duplicate financial event or materially wrong balance blocks launch (an automated launch-gate … | MISSING | None: CI runs the suites with count floors but has no launch-gate job that fails specif… | none |
+| R-LA-11 | A data leak, duplicate financial event or materially wrong balance blocks launch (an automated launch-gate … | COMPLETE AND TESTED | LAUNCH_GATE=1 in `server/scripts/system-checks.mjs` (set in `.github/workflows/verify.yml`): 14 named money and access checks must PASS, not merely exist; the run fails otherwise. Proven to fail with an unmet id (`launch gate failed: not_a_check`, exit 1). | CI:verify In-app system checks (launch gate: PASS); local gate proof |
 | R-SM-1 | Success measures available as an admin report: active groups by recent confirmed activity, recorded meeting… | MISSING | None. Closest: /admin/verifier-coverage and dashboard cards. | none |
 | R-SM-2 | A launch acceptance checklist screen or document with sign-off fields (sponsor, Operations, Finance, Risk a… | MISSING | None: no screen, table or document with sign-off fields. | none |
 
@@ -216,12 +222,7 @@ Grouped by priority: P-A money and access control, P-B workflows, P-C reports an
 **P-A — money and access control**
 
 - **R-RB-2** Roles are scoped by legal entity, branch AND group. — _what is missing / next step:_ Branch and group scopes are enforced and tested. There is no legal-entity dimension: the model assumes a single entity (docs/ASSUMPTIONS.md A-001).
-- **R-MD-4** Group borrowing: application, resolution, appraisal, Operations review, approval, offer, confirmed disbursement. — _what is missing / next step:_ Chain is implemented and tested, but liability structure, delegated approval authority, borrower verification and decision owner are missing (see R-LN-5, R-LN-7, R-LN-8, R-LN-9).
-- **R-PY-8** Receipts checked against independent source evidence; a screenshot alone is not enough. — _what is missing / next step:_ The independent source is a reference string; there is no automated cross-check against a bank or mobile-money statement.
-- **R-PY-9** No duplicates or repeated posting on device retry or repeated provider message. — _what is missing / next step:_ Device retry is covered. There is no inbound provider/webhook message path, so repeated provider messages cannot be deduplicated.
-- **R-LN-6** Chain: group authorisation, officer appraisal, mandatory Operations review, delegated approval or committee decision, group acceptance of offer, confirmed disbursement. — _what is missing / next step:_ Delegated approval and committee decision are missing.
-- **R-LN-7** Borrower verification, no self-approval, guarantor check for loans above UGX 500,000. — _what is missing / next step:_ No borrower/KYC verification step is recorded. Guarantor rule is DECISION NEEDED (A-010).
-- **R-LN-8** Product limits and approval authorities are current, configurable and approved. — _what is missing / next step:_ Approval authorities are never read, so a single credit_approver can approve any amount. Values are DECISION NEEDED (A-011, A-012).
+_Closed in Pass 2 (now COMPLETE AND TESTED): R-MD-4, R-PY-8, R-PY-9, R-LN-6, R-LN-7, R-LN-8._
 - **R-AR-1** Member and leadership client, officer interface and browser back office on one backend. — _what is missing / next step:_ A second Go backend (backend/) and a Flutter client (app/) remain in the repository, unwired to the running stack.
 - **R-AR-2** Pamoja owns meeting and operational records; the ledger owns contractual schedules, posted balances and accounting; ledger adapter with a documented real-interface skeleton and no assumed Alogsys availability. — _what is missing / next step:_ Only a mock adapter exists; no documented Alogsys interface skeleton beyond the adapter boundary.
 - **R-OF-4** Sensitive device storage encrypted; shared phones protected. — _what is missing / next step:_ Shared-phone controls exist, but device storage is plain localStorage.
@@ -270,8 +271,7 @@ Grouped by priority: P-A money and access control, P-B workflows, P-C reports an
 
 **P-A — money and access control**
 
-- **R-LN-5** The agreement identifies the actual borrower and liability structure; no assumed collective guarantee. — _what is missing / next step:_ Only group_id + authorised_person_id exist. Docs claim it (STATE_MACHINES.md) without implementation.
-- **R-LA-11** A data leak, duplicate financial event or materially wrong balance blocks launch (an automated launch-gate check exists).
+_Closed in Pass 2 (now COMPLETE AND TESTED): R-LN-5, R-LA-11. No MISSING row remains in P-A._
 
 **P-B — workflows**
 
@@ -375,9 +375,9 @@ Every value below is versioned configuration with a safe default in `server/src/
 
 1. **Two backends, two clients.** The running product is `server/` (Node) + `web/` (React). The repository also contains `backend/` (a Go API with its own RBAC matrix) and `app/` (a Flutter client shell). Neither is wired into the compose stack or CI. This is recorded against R-ID-2 and R-AR-1 because "one controlled backend" is a document requirement.
 2. **`docs/RBAC.md` is generated from `backend/internal/rbac/matrix.yaml`**, i.e. from the Go skeleton, not from `server/src/authz.js`, which is what actually authorises requests. The two role lists happen to agree today; the document is not generated from the live authorisation code.
-3. **Policy authority is defined but not enforced for loans.** `loans.approval_authority` exists in `server/src/config.js` and is read nowhere, so one `credit_approver` can approve any amount.
+3. **Policy authority is defined but not enforced for loans.** _Closed in Pass 2:_ `loans.approval_authority` is now read on every approval and enforced (see R-LN-8).
 4. **Dashboard period filters are cosmetic.** `from`/`to` are accepted and echoed but not applied to the card queries (`server/src/services/dashboard.js`).
-5. **Documents that do not exist:** `docs/STORE_POLICY_REGISTER.md` (R-OP-3), `docs/USER_GUIDES/` (R-OP-4), and any launch-acceptance checklist (R-SM-2). There is no success-measures report (R-SM-1) and no automated launch gate (R-LA-11).
+5. **Documents that do not exist:** `docs/STORE_POLICY_REGISTER.md` (R-OP-3), `docs/USER_GUIDES/` (R-OP-4), and any launch-acceptance checklist (R-SM-2). The automated launch gate now exists (R-LA-11, Pass 2); the success-measures report (R-SM-1) and launch-acceptance checklist (R-SM-2) are still missing.
 
 ## What Pass 1 deliberately did not do
 

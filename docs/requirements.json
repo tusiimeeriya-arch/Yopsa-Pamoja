@@ -2,8 +2,8 @@
   "document": "Yopsa Pamoja Concept Document v1.0 (31 October 2026)",
   "generated": "2026-12-11",
   "branch": "compliance-testing-pass",
-  "pass": 1,
-  "note": "Status judged from code reading plus the automated suites run in this environment on 2026-12-11: in-app system checks 35/35, negative tests 16/16, server unit tests 20/20, database built from server/src/schema.sql and seeded with server/src/seed.js. Test ids: CHK:<id> = in-app system check (server/src/services/checks.js), NEG:<n> = negative test in server/scripts/negative-tests.mjs (run order), UNIT:<file> = node --test, CI:<job> = .github/workflows/verify.yml job. 'none' means no automated test proves the requirement.",
+  "pass": 2,
+  "note": "Status judged from code reading plus the automated suites run in this environment on 2026-12-11: in-app system checks 35/35, negative tests 16/16, server unit tests 20/20, database built from server/src/schema.sql and seeded with server/src/seed.js. Test ids: CHK:<id> = in-app system check (server/src/services/checks.js), NEG:<n> = negative test in server/scripts/negative-tests.mjs (run order), UNIT:<file> = node --test, CI:<job> = .github/workflows/verify.yml job. 'none' means no automated test proves the requirement. Pass 2 (money/access) re-ran the suites with the launch gate on: in-app system checks 39/39 (launch gate: PASS, 14 money and access checks), negative tests 16/16, server unit tests 20/20.",
   "requirements": [
     {
       "id": "R-ID-1",
@@ -405,14 +405,18 @@
       "id": "R-MD-4",
       "priority": "P-A",
       "requirement": "Group borrowing: application, resolution, appraisal, Operations review, approval, offer, confirmed disbursement.",
-      "status": "PARTIAL",
-      "implementation": "server/src/services/loans.js; server/src/routes/loans.js.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "server/src/services/loans.js (borrower type + liability structure, recorded borrower verification, approval plan from loans.approval_authority); server/src/routes/loans.js.",
       "tests": [
         "CHK:loan_controls",
+        "CHK:loan_approval_authority",
+        "CHK:loan_borrower_structure",
         "CHK:disbursement_ops",
-        "CHK:disburser_separation"
+        "CHK:disburser_separation",
+        "NEG:8 Approver approving their own application",
+        "NEG:9 Disbursing without Operations review"
       ],
-      "note": "Chain is implemented and tested, but liability structure, delegated approval authority, borrower verification and decision owner are missing (see R-LN-5, R-LN-7, R-LN-8, R-LN-9)."
+      "note": "Pass 2 closed the liability structure, delegated approval, committee decision and borrower verification gaps."
     },
     {
       "id": "R-MD-5",
@@ -731,24 +735,26 @@
       "id": "R-PY-8",
       "priority": "P-A",
       "requirement": "Receipts checked against independent source evidence; a screenshot alone is not enough.",
-      "status": "PARTIAL",
-      "implementation": "recordReceipt requires unique sourceRef and mandatory evidenceRef; UI copy states a screenshot alone is not enough.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "recordReceipt (server/src/services/payments.js) requires a unique sourceRef, an evidenceRef and an evidence_type; a screenshot-only receipt is stored pending_source_check and never counts towards verification; a confirming receipt records source_verified_by/at. Receipts form offers the evidence type and warns on screenshot.",
       "tests": [
+        "CHK:receipt_source_evidence",
         "CHK:payment_controls"
       ],
-      "note": "The independent source is a reference string; there is no automated cross-check against a bank or mobile-money statement."
+      "note": "A bank or mobile-money statement confirms; a screenshot alone leaves the receipt pending and cannot settle a submission."
     },
     {
       "id": "R-PY-9",
       "priority": "P-A",
       "requirement": "No duplicates or repeated posting on device retry or repeated provider message.",
-      "status": "PARTIAL",
-      "implementation": "withIdempotency on every payment write; posted submissions cannot be re-posted.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "withIdempotency on every payment write; posted submissions cannot be re-posted; provider_events stores an inbound bank/mobile-money message once, keyed on (provider, provider_message_id). POST /api/payments/provider-events returns the original event on redelivery.",
       "tests": [
         "CHK:idempotency",
+        "CHK:provider_message_dedup",
         "NEG:6 Replayed request"
       ],
-      "note": "Device retry is covered. There is no inbound provider/webhook message path, so repeated provider messages cannot be deduplicated."
+      "note": "Device retry is covered by idempotency keys; provider redelivery is covered by the provider_events unique key."
     },
     {
       "id": "R-PY-10",
@@ -865,46 +871,51 @@
       "id": "R-LN-5",
       "priority": "P-A",
       "requirement": "The agreement identifies the actual borrower and liability structure; no assumed collective guarantee.",
-      "status": "MISSING",
-      "implementation": "None: no loan agreement entity, no liability-structure field, no statement of borrower liability in code.",
-      "tests": [],
-      "note": "Only group_id + authorised_person_id exist. Docs claim it (STATE_MACHINES.md) without implementation."
+      "status": "COMPLETE AND TESTED",
+      "implementation": "loan_applications.borrower_type (group/member/joint), borrower_person_id and liability_structure (migration 0004); createLoanApplication refuses an application without a stated liability structure and requires a named member borrower to be active; the loan screen shows the borrower and liability basis.",
+      "tests": [
+        "CHK:loan_borrower_structure"
+      ],
+      "note": "A collective guarantee is never assumed: the liability basis must be stated."
     },
     {
       "id": "R-LN-6",
       "priority": "P-A",
       "requirement": "Chain: group authorisation, officer appraisal, mandatory Operations review, delegated approval or committee decision, group acceptance of offer, confirmed disbursement.",
-      "status": "PARTIAL",
-      "implementation": "TRANSITIONS (loans.js:12-23) with mandatory Operations review.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "TRANSITIONS (server/src/services/loans.js) with mandatory Operations review; delegated approval and committee decisions come from loans.approval_authority (approvalPlan): one credit approver to the credit limit, two distinct credit approvers to the committee limit, plus a management co-approval above it. Each approval records its actor role and no one approves twice.",
       "tests": [
+        "CHK:loan_approval_authority",
         "CHK:disbursement_ops",
         "CHK:disburser_separation",
         "NEG:9 Disbursing without Operations review"
       ],
-      "note": "Delegated approval and committee decision are missing."
+      "note": "A material change voids earlier approvals so the new terms are re-approved."
     },
     {
       "id": "R-LN-7",
       "priority": "P-A",
       "requirement": "Borrower verification, no self-approval, guarantor check for loans above UGX 500,000.",
-      "status": "PARTIAL",
-      "implementation": "loans.js:97-108 (self-approval, guarantor threshold).",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "server/src/services/loans.js: officer appraisal records borrower_verified_by/at/ref; approval is refused until that verification exists; self-approval and Operations-reviewer/approver separation; guarantor threshold from loans.guarantor_threshold_ugx.",
       "tests": [
+        "CHK:loan_borrower_structure",
         "CHK:loan_controls (noGuarantor)",
         "NEG:8 Approver approving their own application"
       ],
-      "note": "No borrower/KYC verification step is recorded. Guarantor rule is DECISION NEEDED (A-010)."
+      "note": "Guarantor threshold remains DECISION NEEDED (A-010) for the value only."
     },
     {
       "id": "R-LN-8",
       "priority": "P-A",
       "requirement": "Product limits and approval authorities are current, configurable and approved.",
-      "status": "PARTIAL",
-      "implementation": "loans.product_limits versioned and enforced; loans.approval_authority defined in config only.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "loans.product_limits versioned and enforced; loans.approval_authority is now read on every approval and enforced (loans.js approvalPlan); a material change voids earlier approvals.",
       "tests": [
+        "CHK:loan_approval_authority",
         "CHK:loan_controls (over-limit)"
       ],
-      "note": "Approval authorities are never read, so a single credit_approver can approve any amount. Values are DECISION NEEDED (A-011, A-012)."
+      "note": "The values themselves are still proposed for management sign-off (A-011, A-012); the enforcement is complete and tested."
     },
     {
       "id": "R-LN-9",
@@ -1417,10 +1428,13 @@
       "id": "R-LA-11",
       "priority": "P-A",
       "requirement": "A data leak, duplicate financial event or materially wrong balance blocks launch (an automated launch-gate check exists).",
-      "status": "MISSING",
-      "implementation": "None: CI runs the suites with count floors but has no launch-gate job that fails specifically on leak/duplicate/balance regressions.",
-      "tests": [],
-      "note": ""
+      "status": "COMPLETE AND TESTED",
+      "implementation": "LAUNCH_GATE=1 in server/scripts/system-checks.mjs (set in .github/workflows/verify.yml): 14 named money and access checks must PASS, not merely exist; the run fails otherwise.",
+      "tests": [
+        "CI:verify In-app system checks (launch gate: PASS)",
+        "local gate proof: LAUNCH_GATE_IDS=not_a_check -> launch gate failed: not_a_check, exit 1"
+      ],
+      "note": "A data leak, duplicate financial event or materially wrong balance now fails the launch gate."
     },
     {
       "id": "R-SM-1",
