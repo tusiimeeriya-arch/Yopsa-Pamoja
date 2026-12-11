@@ -183,3 +183,32 @@ updated: **59 COMPLETE AND TESTED, 44 COMPLETE NOT YET TESTED, 26 PARTIAL,
 
 Resume point: Pass 3 (an automated test for every function), starting with the
 P-C reports/UI rows (R-DB-1, R-DB-4, R-DB-5, R-DB-6, R-DB-10, R-DB-12).
+
+## Pass 10 — Concept compliance, Pass 3 start: the P-C report cards (branch `compliance-testing-pass`)
+
+Closes the report rows that could be closed without inventing a policy value or a
+legal-entity model. Matrix (`docs/REQUIREMENTS_TRACEABILITY.md`) and
+`docs/requirements.json` updated: **62 COMPLETE AND TESTED, 44 COMPLETE NOT YET
+TESTED, 23 PARTIAL, 5 MISSING, 2 DECISION NEEDED** (was 59 / 44 / 26 / 5 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Platform validation: the meeting officers query | done | The database log's `could not determine data type of parameter $1` came from the intermediate query text (`$2`/`$3`) of the previous turn; the committed query takes two parameters and returns nulls safely. Live request as `admin@yopsa.demo`: `GET /api/meetings/d104291e-6d86-4772-bd0f-b5afe178d90c -> 200 {"secretary_name":null,"chairperson_name":null}`. |
+| 2 | Loans advanced: distinct loans in the period (R-DB-4) | done | `dashboard.js` counts `DISTINCT loan_id` over disbursements between `from` and the cut-off, with the product filter. `CHK:dashboard_reports`: `period=1/150000` for a loan with two tranches, `old=0/100000` for a tranche outside the period. |
+| 3 | Loans advanced value: each tranche once, capped (R-DB-5) | done | Per-loan tranche total in the period is summed as `LEAST(approved amount, tranche total)`; 100000 + 160000 on a 150000 loan reports 150000. |
+| 4 | Outstanding at the as-of date (R-DB-6) | done (still PARTIAL) | `cards.outstandingAtCutoff` sums the ledger schedule's unpaid installments due on or before the cut-off: `asOf=80000/0` (today vs eleven days earlier). The mock schedule has no principal/interest split (R-AR-2). |
+| 5 | Cut-off and filters on the report cards (R-DB-1, R-DB-10) | done (R-DB-1 PARTIAL, R-DB-10 PARTIAL) | Groups count only when created by the cut-off (`cutoffGroups=0` for a group created later); `active` shown; district (`district=2/0`) and product (`product=1/0`) filters; `from`/`to` bound the loan, flow, receipt and arrears cards. Entity filter stays missing (A-001); the status breakdown is current status (no status history). |
+| 6 | Every card drills down and exports (R-DB-12) | done | `drilldown()` now also covers `outstandingPrincipal`, `totalPayable` and `topTen`; the route's card enum and the audited CSV export accept the same eight cards; the screen opens every card and exports the open one. `CHK:dashboard_reports`: `drill=1/1/1/1`. |
+| 7 | Report test in the check suite | done | New `CHK:dashboard_reports` builds two loans, a ledger schedule and a later-created group, then asserts the period, cut-off, district, product, as-of and drill-down figures. `IN-APP SYSTEM CHECKS: 46 passed, 0 failed, 46 total`; CI floor raised to `MIN_SYSTEM_CHECKS: '46'`. |
+| 8 | Re-run every suite | done | `NEGATIVE TESTS: 18 passed, 0 failed`; `npm test` `# tests 20 / # pass 20 / # fail 0`; demo-row safety `5→5, 19→19, 4→4, 14→14, 13→13`. |
+| 9 | Self-test cleanup race | done | The hourly escalation sweep can hand a self-test officer a follow-up task while a run is in progress, which blocked the user delete; cleanup now removes tasks owned by the run's users first. `cleanup … All self-test rows removed`. |
+
+**Not closed in this pass, with the reason:**
+
+- **R-DB-1** — no group-status history table exists, so the status breakdown is the current status, not the status at the cut-off.
+- **R-DB-6** — the mock ledger schedule stores one installment amount per due date without a principal/interest split; the real ledger adapter is R-AR-2.
+- **R-DB-10** — the entity filter needs the legal-entity model (A-001).
+
+Resume point: Pass 3 continued — the remaining P-C rows (R-DB-3 gender totals,
+R-DB-7, R-DB-8, R-DB-11) and then the P-D/P-E rows that still read COMPLETE NOT
+YET TESTED, each with an automated test.

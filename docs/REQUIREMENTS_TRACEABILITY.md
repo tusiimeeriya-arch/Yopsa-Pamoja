@@ -3,10 +3,13 @@
 **Pass 1 of 4 — analysis only; no application code was changed in that pass.**
 **Pass 2 closed the P-A money/access gaps: R-MD-4, R-PY-8, R-PY-9, R-LN-5,
 R-LN-6, R-LN-7, R-LN-8 and R-LA-11 moved to COMPLETE AND TESTED.**
-**Pass 3 (this revision) closed the P-B workflow gaps: R-WF-6, R-WF-13, R-WF-16,
-R-ME-1, R-LN-4, R-LN-9, R-LN-11, R-LN-12 and R-OF-3 moved to COMPLETE AND TESTED.
-The statuses and counts below reflect both; rows not yet revisited still carry
-their Pass 1 judgement.**
+**Pass 3 closed the P-B workflow gaps: R-WF-6, R-WF-13, R-WF-16, R-ME-1, R-LN-4,
+R-LN-9, R-LN-11, R-LN-12 and R-OF-3 moved to COMPLETE AND TESTED.
+Pass 4 (this revision) closed the P-C report rows R-DB-4, R-DB-5 and R-DB-12, and
+narrowed R-DB-1, R-DB-6 and R-DB-10 to their remaining limits.
+The statuses and counts below reflect all four; rows not yet revisited still carry
+their Pass 1 judgement: 62 COMPLETE AND TESTED, 44 COMPLETE NOT YET TESTED,
+23 PARTIAL, 5 MISSING, 2 DECISION NEEDED.**
 
 | | |
 |---|---|
@@ -167,18 +170,18 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-LN-11 | Repeat applications consider existing obligations and affordability; attendance alone does not justify lendin… | COMPLETE AND TESTED | the appraisal records monthly income, existing obligations and the affordability assessment; approval is refused without it, and obligations plus the instalment must stay within loans.affordability_ratio (A-043). Attendance alone never qualifies. | CHK:loan_affordability |
 | R-LN-12 | Transparent performance profile: verified repayment behaviour, attendance, completed cycles, arrears, dispute… | COMPLETE AND TESTED | performanceProfile (group) and individualProfile (named borrower: attendance, membership, applications, completed cycles, open disputes), both shown on the loan decision screen. | CHK:borrower_individual_profile |
 | R-LN-13 | No numerical credit score. | COMPLETE, NOT YET TESTED | No score in loan code; ranking score never imported by loans.js; labels state 'not a cr… | none |
-| R-DB-1 | Total groups: distinct at cut-off with status breakdown, active shown clearly. | PARTIAL | dashboard.js:15-21,70 statusBreakdown. | CHK:dashboard_totals |
+| R-DB-1 | Total groups: distinct at cut-off with status breakdown, active shown clearly. | PARTIAL | dashboard.js filters()/GROUP_WHERE: groups count only when created on or before the cut-off; `cards.groups.active` and statusBreakdown. | CHK:dashboard_reports (cut-off excludes a group created later; active count) |
 | R-DB-2 | Total members: distinct active people; memberships reported separately. | COMPLETE AND TESTED | dashboard.js:23-26,71 (COUNT(DISTINCT person_id) vs memberships). | CHK:dashboard_totals (people 63/63, memberships 63/63) |
 | R-DB-3 | Female and male members self-reported, plus other and not stated; totals reconcile. | PARTIAL | dashboard.js:27-29 gender breakdown; gender enum enforced. | none |
-| R-DB-4 | Loans advanced count: distinct loans actually disbursed in period. | PARTIAL | dashboard.js:31-33 COUNT(*) over disbursements. | none |
-| R-DB-5 | Loans advanced value: confirmed principal disbursed, each tranche once. | PARTIAL | SUM(disbursements.amount). | CHK:idempotency (payment path, not disbursement) |
-| R-DB-6 | Outstanding principal from the approved ledger at the as-of date. | PARTIAL | LedgerAdapter.getBalances over mock_ledger_accounts. | CHK:pending_balance |
+| R-DB-4 | Loans advanced count: distinct loans actually disbursed in period. | COMPLETE AND TESTED | dashboard.js loansAdvanced: COUNT(DISTINCT loan_id) over disbursements between `from` and the cut-off, with the product filter. | CHK:dashboard_reports (one loan with two tranches counts once; a tranche outside the period is excluded) |
+| R-DB-5 | Loans advanced value: confirmed principal disbursed, each tranche once. | COMPLETE AND TESTED | dashboard.js loansAdvanced: per-loan tranche total in the period, summed as LEAST(approved amount, tranche total). | CHK:dashboard_reports (tranches 100000 + 160000 on a 150000 loan report 150000) |
+| R-DB-6 | Outstanding principal from the approved ledger at the as-of date. | PARTIAL | `cards.outstandingAtCutoff`: the ledger schedule's unpaid installments due on or before the cut-off; `outstandingPrincipal` remains the current ledger principal. | CHK:dashboard_reports (80000 at today, 0 eleven days earlier) |
 | R-DB-7 | Total payable: principal plus recognised unpaid interest or profit and fees, shown separately. | COMPLETE, NOT YET TESTED | dashboard.js:36-38,73 principal/interest/fees separate. | CHK:dashboard_totals (principal equality) |
 | R-DB-8 | Arrears and collections: due vs posted, verified receipts, unallocated funds, posting failures. | COMPLETE, NOT YET TESTED | dashboard.js:44-62,74. | none |
 | R-DB-9 | Top ten groups: eligible borrowing groups under the approved policy with component explanations. | COMPLETE AND TESTED | dashboard.js:64-66,81; Ranking.jsx components and exclusion reasons. | CHK:dashboard_totals (top <= 10, exclusions) |
-| R-DB-10 | Filters: entity, branch, district, group type, officer, product, reporting period. | PARTIAL | dashboard.js:5-7 branchId/groupType/officerId/from/to. | none |
+| R-DB-10 | Filters: entity, branch, district, group type, officer, product, reporting period. | PARTIAL | dashboard.js filters(): branchId, groupType, officerId, district (branch), product (loan cards) and from/to, applied to the group, member, loan, flow, receipt and arrears cards; `meta.districts`/`meta.products` feed the screen. | CHK:dashboard_reports (district 2/0, product 1/0, period bound) |
 | R-DB-11 | Last refresh, financial cut-off and reconciliation status shown. | COMPLETE, NOT YET TESTED | dashboard.js:68 meta; Dashboard.jsx PageHead. | none |
-| R-DB-12 | Every card drills down to matching detail and exports. | PARTIAL | drilldown() + audited CSV export for groups, members, loansAdvanced, flows, arrears. | none |
+| R-DB-12 | Every card drills down to matching detail and exports. | COMPLETE AND TESTED | dashboard.js drilldown() covers groups, members, loansAdvanced, flows, arrears, outstandingPrincipal, totalPayable and topTen; the audited CSV export writes the same rows behind the step-up prompt, and Dashboard.jsx opens and exports every card. | CHK:dashboard_reports (all eight drill-downs return their rows) |
 | R-DB-13 | Historical branch and membership dates preserved. | PARTIAL | memberships join_date/leave_date end-dating; groups.branch_id is current only. | CHK:hard_delete_guard (memberships) |
 | R-RK-1 | Trailing 90-day window; adequate loan and meeting history required. | COMPLETE, NOT YET TESTED | ranking.window_days 90; min loans/meetings (ranking.js:57-67). | none |
 | R-RK-2 | Weights: on-time repayment 50, arrears control 25, attendance 15, complete meeting records 10; management a… | DECISION NEEDED | ranking.weights defaults; ranking_policy_versions propose/approve by a different manager. | none |
@@ -241,19 +244,16 @@ _Closed in Pass 3 (now COMPLETE AND TESTED): R-WF-6, R-WF-13, R-WF-16, R-ME-1, R
 - **R-GT-2** Configurable group rules per type: contributions, social funds, attendance, internal lending, savings cycles, share-out; capital contributions, investment resolutions and register, distributions; subscriptions, welfare, committees, meetings, authorised borrowing; member shares, activities, governance, group obligations; SACCO shares/savings and records linked to approved systems. — _what is missing / next step:_ Categories and flags exist but there is no admin route to edit them per type, and there are no records for investment register, distributions, share-out, committees, welfare contributions or member shares as distinct entities.
 - **R-WF-19** Branch managers review their portfolios; head office compares authorised branches and group types, drills into exceptions and reviews the top-ten with supporting evidence. — _what is missing / next step:_ Exceptions list is IT-admin only and there is no head-office comparison/top-ten evidence report.
 - **R-WF-20** Monthly reports use consistent cut-off dates and show whether figures are reconciled to the approved ledger. — _what is missing / next step:_ The from/to filters are not applied to the card queries, so the cut-off is cosmetic for most figures.
-- **R-MD-6** Dashboards: group and member totals, demographics, disbursement, outstanding balances, arrears, performance profiles. — _what is missing / next step:_ Cards exist but cut-off/filters/drill-down gaps are tracked at R-DB-1, R-DB-4, R-DB-10, R-DB-12.
+- **R-MD-6** Dashboards: group and member totals, demographics, disbursement, outstanding balances, arrears, performance profiles. — _what is missing / next step:_ Cards exist; the remaining cut-off and filter gaps are tracked at R-DB-1, R-DB-6 and R-DB-10.
 - **R-MD-7** Back office: queues, scoped permissions, disputes, reports, audit trail, configuration, integration exceptions. — _what is missing / next step:_ No reports module; integration exceptions are listed for IT admin only.
 - **R-AC-1** Simple language, clear status text, readable controls, usable on low-cost Android phones and limited connectivity. — _what is missing / next step:_ No weak-network or low-cost-device run; layout checked manually only.
-- **R-DB-1** Total groups: distinct at cut-off with status breakdown, active shown clearly. — _what is missing / next step:_ No cut-off date is applied to the group count.
+- **R-DB-1** Total groups: distinct at cut-off with status breakdown, active shown clearly. — _what is missing / next step:_ Cut-off and the active count are applied; the status breakdown is the current status because no group-status history is stored.
 - **R-DB-3** Female and male members self-reported, plus other and not stated; totals reconcile. — _what is missing / next step:_ No assertion that the gender totals reconcile to the people total.
-- **R-DB-4** Loans advanced count: distinct loans actually disbursed in period. — _what is missing / next step:_ Counts disbursement tranches, not distinct loans, and applies no period filter.
-- **R-DB-5** Loans advanced value: confirmed principal disbursed, each tranche once. — _what is missing / next step:_ No period filter and no cumulative cap across tranches.
-- **R-DB-6** Outstanding principal from the approved ledger at the as-of date. — _what is missing / next step:_ Current balance only; no as-of date.
-- **R-DB-10** Filters: entity, branch, district, group type, officer, product, reporting period. — _what is missing / next step:_ Entity, district and product filters missing; from/to are not applied to card queries.
-- **R-DB-12** Every card drills down to matching detail and exports. — _what is missing / next step:_ Drill-down and audited CSV export exist for five cards; missing for outstandingPrincipal, totalPayable and topTen. Export OTP path has no automated test.
+- **R-DB-6** Outstanding principal from the approved ledger at the as-of date. — _what is missing / next step:_ The as-of figure comes from the mock ledger schedule, which stores one installment amount per due date without a principal/interest split; the real ledger adapter is R-AR-2.
+- **R-DB-10** Filters: entity, branch, district, group type, officer, product, reporting period. — _what is missing / next step:_ Entity filter missing because the platform has no legal-entity model yet (A-001).
 - **R-DB-13** Historical branch and membership dates preserved. — _what is missing / next step:_ No branch-history table or branch-change function.
 - **R-RK-5** Policy version and inputs retained; tie-breaks explained; historical snapshots preserved. — _what is missing / next step:_ Tie-break reasoning is not shown to the user.
-- **R-LA-7** Reconciled dashboard metrics. — _what is missing / next step:_ Only people/memberships, top-ten and exclusion rules are reconciled in the check; other cards (loans advanced distinctness, cut-off, drill-down) are not.
+- **R-LA-7** Reconciled dashboard metrics. — _what is missing / next step:_ The checks reconcile people/memberships, top-ten, exclusion rules, distinct loans with the period bound, the cut-off, the as-of outstanding and every drill-down; card totals are not yet cross-checked against an independent ledger extract.
 
 **P-D — documents**
 

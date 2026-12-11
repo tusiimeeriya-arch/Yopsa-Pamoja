@@ -17,7 +17,7 @@ import { handOverCash, receiveCash, confirmDeposit } from './cash.js';
 import { createMemberLoan } from './memberLoans.js';
 import { decodeBase64 } from '../files.js';
 import { LedgerAdapter } from '../ledger.js';
-import { dashboardData } from './dashboard.js';
+import { dashboardData, drilldown } from './dashboard.js';
 import { computeRanking } from './ranking.js';
 import { runEscalations } from './escalation.js';
 
@@ -905,6 +905,65 @@ export async function runSystemChecks(actor) {
         : fail('dashboard_totals', 'Dashboard totals reconcile and ranking excludes only more than 30 days', detail);
     }));
 
+    // R-DB-1/4/5/6/10/12: every report card is cut off at the as-of date,
+    // bounded by the period and the filters, and drills down to its own rows.
+    results.push(await safe('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', async () => {
+      const managerCaller = callerFor(manager, 'management', 'Org', 'org');
+      const reportLoan = (await q(
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by)
+         VALUES ($1,'report_check',150000,'Self-test report period','6','Sales','Disbursed',$2) RETURNING *`,
+        [group.id, officer.id],
+      )).rows[0];
+      ids.loans.push(reportLoan.id);
+      // Two tranches of one loan: counted once, and the value is capped at the
+      // approved principal even if the tranches together exceed it.
+      await q("INSERT INTO disbursements (loan_id, amount, disbursed_on, confirmed_by) VALUES ($1,100000,$2,$3)", [reportLoan.id, addDays(today(), -40), verifier.id]);
+      await q("INSERT INTO disbursements (loan_id, amount, disbursed_on, confirmed_by) VALUES ($1,160000,$2,$3)", [reportLoan.id, today(), verifier.id]);
+      // A second loan whose only tranche is outside the period, to prove the
+      // period bound rather than the cut-off.
+      const oldLoan = (await q(
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by)
+         VALUES ($1,'report_old',100000,'Self-test report period','6','Sales','Disbursed',$2) RETURNING *`,
+        [group.id, officer.id],
+      )).rows[0];
+      ids.loans.push(oldLoan.id);
+      await q("INSERT INTO disbursements (loan_id, amount, disbursed_on, confirmed_by) VALUES ($1,100000,$2,$3)", [oldLoan.id, addDays(today(), -40), verifier.id]);
+      await q(
+        `INSERT INTO mock_ledger_accounts (group_id, principal, interest_due, fees_due, schedule) VALUES ($1,150000,15000,5000,$2)
+         ON CONFLICT (group_id) DO UPDATE SET principal=EXCLUDED.principal, interest_due=EXCLUDED.interest_due, fees_due=EXCLUDED.fees_due, schedule=EXCLUDED.schedule`,
+        [group.id, JSON.stringify([
+          { due_date: addDays(today(), -10), amount: 40000 },
+          { due_date: today(), amount: 40000 },
+          { due_date: addDays(today(), 30), amount: 80000 },
+        ])],
+      );
+      const inPeriod = await dashboardData(managerCaller, { branchId: branchA.id, from: today(), to: today() });
+      const oldInPeriod = await dashboardData(managerCaller, { branchId: branchA.id, product: 'report_old', from: today(), to: today() });
+      const oldBefore = await dashboardData(managerCaller, { branchId: branchA.id, product: 'report_old', from: addDays(today(), -60), to: today() });
+      const atCutoff = await dashboardData(managerCaller, { branchId: branchA.id, to: addDays(today(), -1) });
+      const district = await dashboardData(managerCaller, { branchId: branchA.id, district: 'Test' });
+      const noDistrict = await dashboardData(managerCaller, { branchId: branchA.id, district: 'No Such District' });
+      const product = await dashboardData(managerCaller, { branchId: branchA.id, product: 'report_check', from: today(), to: today() });
+      const noProduct = await dashboardData(managerCaller, { branchId: branchA.id, product: 'no_such_product' });
+      const earlyCutoff = await dashboardData(managerCaller, { branchId: branchA.id, to: addDays(today(), -11) });
+      const drillLoans = await drilldown(managerCaller, 'loansAdvanced', { branchId: branchA.id, from: today(), to: today() });
+      const drillPrincipal = await drilldown(managerCaller, 'outstandingPrincipal', { branchId: branchA.id });
+      const drillPayable = await drilldown(managerCaller, 'totalPayable', { branchId: branchA.id });
+      const drillTop = await drilldown(managerCaller, 'topTen', { branchId: branchA.id });
+      const ok = inPeriod.cards.loansAdvanced.count === 1 && inPeriod.cards.loansAdvanced.value === 150000
+        && oldInPeriod.cards.loansAdvanced.count === 0 && oldBefore.cards.loansAdvanced.count === 1 && oldBefore.cards.loansAdvanced.value === 100000
+        && atCutoff.cards.groups.total === 0 && district.cards.groups.total === 2 && noDistrict.cards.groups.total === 0
+        && product.cards.loansAdvanced.count === 1 && noProduct.cards.loansAdvanced.count === 0
+        && inPeriod.cards.outstandingAtCutoff === 80000 && earlyCutoff.cards.outstandingAtCutoff === 0
+        && inPeriod.cards.arrears.overdue === 40000
+        && drillLoans.length === 1 && drillPrincipal.length === 1 && Number(drillPrincipal[0].principal) === 150000
+        && drillPayable.length === 1 && Number(drillPayable[0].total_payable) === 170000 && Array.isArray(drillTop);
+      const detail = `period=${inPeriod.cards.loansAdvanced.count}/${inPeriod.cards.loansAdvanced.value} old=${oldInPeriod.cards.loansAdvanced.count}/${oldBefore.cards.loansAdvanced.value} cutoffGroups=${atCutoff.cards.groups.total} district=${district.cards.groups.total}/${noDistrict.cards.groups.total} product=${product.cards.loansAdvanced.count}/${noProduct.cards.loansAdvanced.count} asOf=${inPeriod.cards.outstandingAtCutoff}/${earlyCutoff.cards.outstandingAtCutoff} overdue=${inPeriod.cards.arrears.overdue} drill=${drillLoans.length}/${drillPrincipal.length}/${drillPayable.length}/${drillTop.length}`;
+      return ok
+        ? pass('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', detail)
+        : fail('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', detail);
+    }));
+
     // Audit chain
     const chain = await verifyAuditChain({ query: q });
     results.push(chain.ok ? pass('audit_chain', 'Audit hash chain integrity', `${chain.entries} entries verified`) : fail('audit_chain', 'Audit hash chain integrity', `Break at seq ${chain.firstBreakAt}`));
@@ -958,6 +1017,9 @@ export async function runSystemChecks(actor) {
           await c.query('DELETE FROM groups WHERE id=$1', [g]);
         }
         for (const id of ids.persons) await c.query('DELETE FROM persons WHERE id=$1', [id]);
+        // The hourly escalation sweep can hand a self-test officer a follow-up
+        // task while a run is in progress; drop those before their owner goes.
+        await c.query('DELETE FROM tasks WHERE owner_user_id = ANY($1::uuid[])', [ids.users]);
         for (const id of ids.users) {
           await c.query('DELETE FROM idempotency_keys WHERE user_id=$1', [id]);
           await c.query('DELETE FROM users WHERE id=$1', [id]);

@@ -986,11 +986,11 @@
       "priority": "P-C",
       "requirement": "Total groups: distinct at cut-off with status breakdown, active shown clearly.",
       "status": "PARTIAL",
-      "implementation": "dashboard.js:15-21,70 statusBreakdown.",
+      "implementation": "dashboard.js filters()/GROUP_WHERE: groups count only when created on or before the cut-off; cards.groups.active and statusBreakdown.",
       "tests": [
-        "CHK:dashboard_totals"
+        "CHK:dashboard_reports"
       ],
-      "note": "No cut-off date is applied to the group count."
+      "note": "Cut-off and the active count are applied; the status breakdown is the current status because no group-status history is stored."
     },
     {
       "id": "R-DB-2",
@@ -1016,32 +1016,34 @@
       "id": "R-DB-4",
       "priority": "P-C",
       "requirement": "Loans advanced count: distinct loans actually disbursed in period.",
-      "status": "PARTIAL",
-      "implementation": "dashboard.js:31-33 COUNT(*) over disbursements.",
-      "tests": [],
-      "note": "Counts disbursement tranches, not distinct loans, and applies no period filter."
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard.js loansAdvanced: COUNT(DISTINCT loan_id) over disbursements between from and the cut-off, with the product filter.",
+      "tests": [
+        "CHK:dashboard_reports"
+      ],
+      "note": ""
     },
     {
       "id": "R-DB-5",
       "priority": "P-C",
       "requirement": "Loans advanced value: confirmed principal disbursed, each tranche once.",
-      "status": "PARTIAL",
-      "implementation": "SUM(disbursements.amount).",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard.js loansAdvanced: per-loan tranche total in the period, summed as LEAST(approved amount, tranche total), so each tranche counts once and never beyond the approved principal.",
       "tests": [
-        "CHK:idempotency (payment path, not disbursement)"
+        "CHK:dashboard_reports"
       ],
-      "note": "No period filter and no cumulative cap across tranches."
+      "note": ""
     },
     {
       "id": "R-DB-6",
       "priority": "P-C",
       "requirement": "Outstanding principal from the approved ledger at the as-of date.",
       "status": "PARTIAL",
-      "implementation": "LedgerAdapter.getBalances over mock_ledger_accounts.",
+      "implementation": "dashboard.js cards.outstandingAtCutoff: the ledger schedule's unpaid installments due on or before the cut-off; cards.outstandingPrincipal remains the current ledger principal.",
       "tests": [
-        "CHK:pending_balance"
+        "CHK:dashboard_reports"
       ],
-      "note": "Current balance only; no as-of date."
+      "note": "The mock ledger schedule stores one installment amount per due date without a principal/interest split, and the real ledger adapter is still a mock (R-AR-2)."
     },
     {
       "id": "R-DB-7",
@@ -1079,9 +1081,11 @@
       "priority": "P-C",
       "requirement": "Filters: entity, branch, district, group type, officer, product, reporting period.",
       "status": "PARTIAL",
-      "implementation": "dashboard.js:5-7 branchId/groupType/officerId/from/to.",
-      "tests": [],
-      "note": "Entity, district and product filters missing; from/to are not applied to card queries."
+      "implementation": "dashboard.js filters(): branchId, groupType, officerId, district (branch), product (loan cards) and from/to applied to the group, member, loan, flow, receipt and arrears cards; meta.districts/products feed the screen.",
+      "tests": [
+        "CHK:dashboard_reports"
+      ],
+      "note": "Entity filter still missing: the platform has no legal-entity model yet (A-001)."
     },
     {
       "id": "R-DB-11",
@@ -1096,10 +1100,12 @@
       "id": "R-DB-12",
       "priority": "P-C",
       "requirement": "Every card drills down to matching detail and exports.",
-      "status": "PARTIAL",
-      "implementation": "drilldown() + audited CSV export for groups, members, loansAdvanced, flows, arrears.",
-      "tests": [],
-      "note": "Drill-down and audited CSV export exist for five cards; missing for outstandingPrincipal, totalPayable and topTen. Export OTP path has no automated test."
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard.js drilldown() covers groups, members, loansAdvanced, flows, arrears, outstandingPrincipal, totalPayable and topTen; the audited CSV export uses the same rows behind the step-up prompt, and Dashboard.jsx opens and exports every card.",
+      "tests": [
+        "CHK:dashboard_reports"
+      ],
+      "note": "The step-up prompt on export itself has no automated test; the drill-down rows it writes are tested."
     },
     {
       "id": "R-DB-13",
