@@ -107,3 +107,21 @@ is confirmed by the operator with the commands in `docs/DEPLOYMENT.md`.
 | 11 | Scheduled backup and monitoring timers | written, NOT VERIFIED HERE | `deploy/systemd/pamoja-{backup,monitor}.{service,timer}`; monitor covers disk ≥80 %, certificate <14 days, failed jobs in 24 h, audit hash chain, backup age >26 h. Needs the server; `monitor.sh` was syntax-checked only. |
 | 12 | Runbook | done | `docs/DEPLOYMENT.md`: topology, roles, prerequisites, secrets rules, staging steps S1–S11 with the exact operator command and the output to paste back, everyday operations, rotation, incident table, production steps P1–P8 (documented, not executed), and the verification table in §7. |
 | 13 | One pull request | done | This branch, `deploy-staging` → `main`. |
+
+## Pass 7 — Concept compliance, Pass 1: traceability matrix (branch `compliance-testing-pass`)
+
+Analysis only. No application code changed. Matrix: `docs/REQUIREMENTS_TRACEABILITY.md`
++ `docs/requirements.json` (136 rows, the document's ids, no invented requirements).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Survey the repository and the running stack | done | Running product is `server/` (Node) + `web/` (React) on compose; `backend/` (Go) and `app/` (Flutter) are present but unwired. `curl /api/health` → `{"status":"ok","database":true}`. |
+| 2 | Rebuild the stale sandbox database before judging anything | done | Sandbox had 5 of 15 triggers (older schema); rebuilt from `server/src/schema.sql` → `pg_trigger = 15`, re-seeded. All rows were demo rows (`users/groups/persons non_demo=0`). No code changed. |
+| 3 | Run every suite that can run here | done | `IN-APP SYSTEM CHECKS: 35 passed, 0 failed, 35 total`; `NEGATIVE TESTS: 16 passed, 0 failed`; `npm test` → `# tests 20 / # pass 20 / # fail 0`; demo-row safety `5→5, 19→19, 4→4, 14→14, 13→13`. |
+| 4 | Build the matrix, one row per document requirement | done | 136 rows: 42 COMPLETE AND TESTED, 44 COMPLETE NOT YET TESTED, 41 PARTIAL, 7 MISSING, 2 DECISION NEEDED. Counts printed in the document. |
+| 5 | List every non-complete row by priority | done | P-A money/access: 12 PARTIAL, 2 MISSING. P-B workflows: 10 PARTIAL, 1 MISSING. P-C reports/UI: 16 PARTIAL, 1 MISSING. P-D documents: 3 PARTIAL, 3 MISSING. Full lists in the matrix. |
+| 6 | Record the DECISION NEEDED policy values | done | 9 configuration keys with current defaults, owners and assumption ids (A-002/003/005/006/007/010/011/012/013/021). No policy invented. |
+| 7 | Report what this pass found that was not in the prompt | done | Two backends in one repo; `docs/RBAC.md` generated from the Go skeleton, not the live `server/src/authz.js`; `loans.approval_authority` defined but never read; dashboard `from`/`to` accepted but not applied; no store policy register, user guides, success-measures report or launch gate. |
+| 8 | Open the Pass 1 pull request and stop | done | This branch. No fixes started. |
+
+Resume point if capacity runs out: Pass 2, P-A group, starting with R-RB-2 (legal-entity scope), R-LN-5 (borrower/liability structure), R-LN-8 (approval authorities), R-PY-8/R-PY-9, R-AR-1/R-AR-2.

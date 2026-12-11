@@ -1,0 +1,1531 @@
+{
+  "document": "Yopsa Pamoja Concept Document v1.0 (31 October 2026)",
+  "generated": "2026-12-11",
+  "branch": "compliance-testing-pass",
+  "pass": 1,
+  "note": "Status judged from code reading plus the automated suites run in this environment on 2026-12-11: in-app system checks 35/35, negative tests 16/16, server unit tests 20/20, database built from server/src/schema.sql and seeded with server/src/seed.js. Test ids: CHK:<id> = in-app system check (server/src/services/checks.js), NEG:<n> = negative test in server/scripts/negative-tests.mjs (run order), UNIT:<file> = node --test, CI:<job> = .github/workflows/verify.yml job. 'none' means no automated test proves the requirement.",
+  "requirements": [
+    {
+      "id": "R-ID-1",
+      "priority": "P-D",
+      "requirement": "Name Yopsa Pamoja, tagline 'Stronger groups. Informed decisions.', Yopsa logo and blue-and-green identity across the system, user guides and communications.",
+      "status": "PARTIAL",
+      "implementation": "web/src/styles/tokens.css (blue #215DA5 / green #55AF50); web/src/Splash.jsx:7-10; web/src/pages/Login.jsx:55-57; web/src/Shell.jsx:69; web/index.html:7,15; web/public/brand/*, manifest.webmanifest.",
+      "tests": [],
+      "note": "Identity is in the app. No user guides (docs/USER_GUIDES absent) and no communications templates, so the 'guides and communications' half is missing."
+    },
+    {
+      "id": "R-ID-2",
+      "priority": "P-B",
+      "requirement": "Members and leaders use the app; management uses the back office; one controlled backend.",
+      "status": "PARTIAL",
+      "implementation": "server/ (single Node API) serves web/src (member/leader/officer screens) and web/src/pages/Admin.jsx (back office).",
+      "tests": [
+        "CHK:cross_branch",
+        "NEG:3 Kampala officer opening an Mbarara group"
+      ],
+      "note": "One running backend, but the repo also carries a second, unwired implementation (backend/ Go API + app/ Flutter client). Two backends in one repository is a control risk for 'one controlled backend'."
+    },
+    {
+      "id": "R-ID-3",
+      "priority": "P-A",
+      "requirement": "Entered amounts stay distinguishable from verified funds received and from amounts posted to loan accounts; Pamoja complements the ledger and does not replace it.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "payment_entries / receipts / allocations / ledger_postings (server/src/schema.sql:245,280,297,308); web/src/pages/Payments.jsx headline.",
+      "tests": [
+        "CHK:dashboard_totals (flows submitted/verified/posted = 8/3/1)",
+        "CHK:payment_controls"
+      ],
+      "note": "LedgerAdapter (server/src/ledger.js) is the only balance source; Pamoja never writes the ledger's own balances."
+    },
+    {
+      "id": "R-ID-4",
+      "priority": "P-A",
+      "requirement": "Human accountability is always visible: who recorded, verified or approved an action.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "audit_logs (append-only hash chain, server/src/audit.js); corrections store requested_by/approved_by; disbursements store the confirming user; Admin audit screen.",
+      "tests": [
+        "CHK:audit_chain",
+        "CHK:correction_separation",
+        "NEG:14 Staff user creation ... password in audit: 0"
+      ],
+      "note": "Per-entry verifier name is shown through the audit trail rather than on each payment row."
+    },
+    {
+      "id": "R-GT-1",
+      "priority": "P-C",
+      "requirement": "Group types: VSLA, Investment club, Association, Cooperative, SACCO.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "group_type_configs seeded with all five (server/src/seed.js:30-36); groups.type FK (schema.sql:105).",
+      "tests": [],
+      "note": "No automated test asserts all five types exist and are usable."
+    },
+    {
+      "id": "R-GT-2",
+      "priority": "P-C",
+      "requirement": "Configurable group rules per type: contributions, social funds, attendance, internal lending, savings cycles, share-out; capital contributions, investment resolutions and register, distributions; subscriptions, welfare, committees, meetings, authorised borrowing; member shares, activities, governance, group obligations; SACCO shares/savings and records linked to approved systems.",
+      "status": "PARTIAL",
+      "implementation": "group_type_configs.categories/flags (schema.sql:51-56); payment categories savings/shares/social_fund/fines/subscriptions/loan_repayment (server/src/services/payments.js:8); leaderships with authority_scope (schema.sql:133).",
+      "tests": [],
+      "note": "Categories and flags exist but there is no admin route to edit them per type, and there are no records for investment register, distributions, share-out, committees, welfare contributions or member shares as distinct entities."
+    },
+    {
+      "id": "R-GT-3",
+      "priority": "P-C",
+      "requirement": "A category label does not prove legal registration or authorise any activity.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "web/src/pages/Groups.jsx:55 disclaimer; groups.registration_evidence_status kept separate from status (schema.sql).",
+      "tests": [],
+      "note": "Copy only; no automated assertion."
+    },
+    {
+      "id": "R-GT-4",
+      "priority": "P-A",
+      "requirement": "Yopsa loans to a group and the group's internal loans to members are separately identified and never double counted.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "member_loans table (schema.sql:634-650); server/src/services/memberLoans.js; dashboard loans advanced joins only disbursements.",
+      "tests": [
+        "CHK:member_loans_separate"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-RB-1",
+      "priority": "P-A",
+      "requirement": "The nine user roles exist with the stated purposes: Member, Secretary, Treasurer, Chairperson, field officer, Verifier and Finance, Operations and credit approvers, Management/Risk/auditors, IT administrators.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "server/src/authz.js:5 (ten role names); docs/RBAC.md role table; nav per role (authz.js:100-114).",
+      "tests": [],
+      "note": "Ten implemented roles map onto the document nine groups. Enforcement is tested piecemeal (CHK:it_admin_limits, CHK:cross_branch), but no automated per-role screen/action matrix exists yet (Pass 3)."
+    },
+    {
+      "id": "R-RB-2",
+      "priority": "P-A",
+      "requirement": "Roles are scoped by legal entity, branch AND group.",
+      "status": "PARTIAL",
+      "implementation": "role_assignments.scope_type Org|Branch|Group (schema.sql:86-95); covers() in server/src/authz.js:39-49.",
+      "tests": [
+        "CHK:cross_branch",
+        "CHK:cross_group",
+        "NEG:2 Treasurer of Group A recording in Group B",
+        "NEG:3 Kampala officer opening an Mbarara group"
+      ],
+      "note": "Branch and group scopes are enforced and tested. There is no legal-entity dimension: the model assumes a single entity (docs/ASSUMPTIONS.md A-001)."
+    },
+    {
+      "id": "R-RB-3",
+      "priority": "P-A",
+      "requirement": "Combined roles never allow verifying one's own submission or approving one's own application.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "server/src/services/payments.js (self/recorder checks), loans.js:97-108, payments.js:294-308, cash.js.",
+      "tests": [
+        "CHK:self_verification",
+        "CHK:verifier_recorded",
+        "CHK:correction_separation",
+        "CHK:disburser_separation",
+        "NEG:7 Treasurer verifying their own submission",
+        "NEG:8 Approver approving their own application"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-RB-4",
+      "priority": "P-A",
+      "requirement": "IT administrators have no automatic financial approval rights.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "it_admin has no verify/approve/disburse grants (server/src/authz.js; docs/RBAC.md).",
+      "tests": [
+        "CHK:it_admin_limits",
+        "NEG:4 IT Admin verifying and approving"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-RB-5",
+      "priority": "P-B",
+      "requirement": "Assisted-service route for members without smartphones, with the acting person recorded.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "server/src/routes/meetings.js:118-136 (assisted check-in + confirmation method); server/src/services/payments.js:26-43 (assisted officer entry); audit records the acting user.",
+      "tests": [],
+      "note": "Implemented and audited; no automated test."
+    },
+    {
+      "id": "R-RB-6",
+      "priority": "P-A",
+      "requirement": "Individual accounts, strong authentication, least privilege.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "Argon2id + TOTP/OTP + rotating sessions (server/src/auth.js); pamoja_app least-privilege role and RLS (schema.sql:980-1010).",
+      "tests": [
+        "CHK:password_hash_params",
+        "NEG:15 Staff first sign-in must change the password",
+        "CI:verify Database proofs as pamoja_app",
+        "UNIT:password.test.js"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-WF-1",
+      "priority": "P-B",
+      "requirement": "Group set-up: assigned officer registers group, selects type, confirms branch, verifies membership, records leadership authority.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "server/src/routes/groups.js (create, members, leadership, documents); web/src/pages/GroupDetail.jsx.",
+      "tests": [
+        "NEG:12 Registration review separation (partial)"
+      ],
+      "note": "The full set-up path (register -> members -> leadership -> submit) has no single automated test."
+    },
+    {
+      "id": "R-WF-2",
+      "priority": "P-B",
+      "requirement": "Upload agreed rules and essential evidence.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "POST /groups/:id/documents; server/src/files.js (type sniffing, 5 MB cap, signed URLs).",
+      "tests": [
+        "CHK:upload_content"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-WF-3",
+      "priority": "P-B",
+      "requirement": "Check duplicate people and existing obligations.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "app_person_lookup SECURITY DEFINER + DUPLICATE_MEMBER 409 with obligations (server/src/routes/groups.js:130-140).",
+      "tests": [],
+      "note": "No automated duplicate test."
+    },
+    {
+      "id": "R-WF-4",
+      "priority": "P-B",
+      "requirement": "Activate only after the required review.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "server/src/routes/groups.js:242-272 (review, activate); creator cannot review.",
+      "tests": [
+        "NEG:12 Registration review separation (activate before approval: 400)"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-WF-5",
+      "priority": "P-B",
+      "requirement": "Meeting: secretary opens, members check in or are recorded with assistance, final register confirmed.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "server/src/routes/meetings.js:99-160; web/src/pages/MeetingDetail.jsx.",
+      "tests": [],
+      "note": "Route flow (open, check-in, confirm register, close) is implemented; only the DB integrity constraints are covered by CHK:attendance_integrity."
+    },
+    {
+      "id": "R-WF-6",
+      "priority": "P-B",
+      "requirement": "Capture minutes, resolutions, actions and comments.",
+      "status": "PARTIAL",
+      "implementation": "minutes/resolutions/action_items (meetings.js:178-228); comments are group-scoped only (server/src/routes/support.js:72-97).",
+      "tests": [],
+      "note": "Comments cannot be attached to a specific meeting."
+    },
+    {
+      "id": "R-WF-7",
+      "priority": "P-B",
+      "requirement": "Meeting photos only where consent and platform rules permit; photos never automatically prove attendance.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "photos.enabled default false (server/src/config.js:26); meetings.js:254-267 requires consent + policy acknowledgement; attendance never reads documents.",
+      "tests": [],
+      "note": "Policy default is DECISION NEEDED (A-005)."
+    },
+    {
+      "id": "R-WF-8",
+      "priority": "P-B",
+      "requirement": "Payments: treasurer records each payment and category; system totals entries into a group submission.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "recordPaymentEntry + submitGroup (server/src/services/payments.js:13-85).",
+      "tests": [
+        "CHK:payment_controls"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-WF-9",
+      "priority": "P-A",
+      "requirement": "A Yopsa representative independently checks actual funds, matches references and confirms allocation.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "recordReceipt (verifier, unique source_ref, mandatory evidence_ref), verifySubmission, allocateReceipt.",
+      "tests": [
+        "CHK:payment_shortage",
+        "CHK:self_verification",
+        "CHK:verifier_recorded",
+        "CHK:allocation_cap",
+        "NEG:5 Forged ids and amounts"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-WF-10",
+      "priority": "P-B",
+      "requirement": "Discrepancies remain visible and assigned for resolution.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "submission status 'difference' + open task/notification (payments.js:117-146).",
+      "tests": [],
+      "note": "difference status + open task/notification implemented; CHK:payment_shortage proves the difference is visible and blocks, but not the assigned owner/deadline."
+    },
+    {
+      "id": "R-WF-11",
+      "priority": "P-B",
+      "requirement": "Members see whether their entry is pending, verified or disputed.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "GET /payments/me + memberPaymentView chips (server/src/services/payments.js:315-330); Payments.jsx member view.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-WF-12",
+      "priority": "P-B",
+      "requirement": "Loan: authorised leader starts the group application, attaches the borrowing resolution, supplies terms, purpose, repayment source and supporting information.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "POST /loans -> createLoanApplication (server/src/services/loans.js:37-66); authorisedRep guard (:30); Loans.jsx modal.",
+      "tests": [
+        "CHK:loan_controls (treasurer who is not a leader rejected)",
+        "NEG:8 Approver approving their own application"
+      ],
+      "note": "No HTTP negative test yet for an ordinary member applying."
+    },
+    {
+      "id": "R-WF-13",
+      "priority": "P-B",
+      "requirement": "Yopsa appraises, routes through Operations and delegated approval, and records an offer.",
+      "status": "PARTIAL",
+      "implementation": "TRANSITIONS (loans.js:12-23): appraisal, mandatory Operations review, approval, offer.",
+      "tests": [
+        "CHK:disbursement_ops",
+        "NEG:9 Disbursing without Operations review"
+      ],
+      "note": "Delegated approval/committee routing is missing: loans.approval_authority is never read."
+    },
+    {
+      "id": "R-WF-14",
+      "priority": "P-A",
+      "requirement": "Only confirmed disbursement creates a disbursed-loan event in management reporting.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "recordDisbursement (loans.js:143-168); dashboard loans advanced reads disbursements only.",
+      "tests": [
+        "CHK:disbursement_ops",
+        "CHK:dashboard_totals",
+        "CHK:member_loans_separate"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-WF-15",
+      "priority": "P-B",
+      "requirement": "Between meetings: members access learning materials and reminders.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "learning_items/progress + notifications (server/src/routes/support.js, me.js); Learning.jsx.",
+      "tests": [],
+      "note": "Reminders are recorded notifications; SMS delivery is a stub (DECISION NEEDED A-021)."
+    },
+    {
+      "id": "R-WF-16",
+      "priority": "P-B",
+      "requirement": "Officers follow up missed attendance, arrears, unresolved disputes and outstanding information.",
+      "status": "PARTIAL",
+      "implementation": "scheduler escalation creates follow-up tasks (server/src/services/escalation.js).",
+      "tests": [],
+      "note": "Attendance/arrears/dispute escalations exist; 'outstanding information' has no dedicated trigger, and no automated test."
+    },
+    {
+      "id": "R-WF-17",
+      "priority": "P-C",
+      "requirement": "Leaders review group activity and application progress.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "GroupDetail.jsx tabs (members, meetings, payments, loans, documents); LoanDetail.jsx status tracker.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-WF-18",
+      "priority": "P-B",
+      "requirement": "Every alert or follow-up has an action owner and a deadline.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "tasks table requires owner and due date (schema.sql); POST /tasks validation (support.js:188).",
+      "tests": [],
+      "note": "No automated test yet that a task without owner/deadline is rejected and escalation is idempotent."
+    },
+    {
+      "id": "R-WF-19",
+      "priority": "P-C",
+      "requirement": "Branch managers review their portfolios; head office compares authorised branches and group types, drills into exceptions and reviews the top-ten with supporting evidence.",
+      "status": "PARTIAL",
+      "implementation": "dashboard branch/type filters + ranking components; GET /admin/exceptions (admin-only).",
+      "tests": [
+        "CHK:dashboard_totals"
+      ],
+      "note": "Exceptions list is IT-admin only and there is no head-office comparison/top-ten evidence report."
+    },
+    {
+      "id": "R-WF-20",
+      "priority": "P-C",
+      "requirement": "Monthly reports use consistent cut-off dates and show whether figures are reconciled to the approved ledger.",
+      "status": "PARTIAL",
+      "implementation": "dashboard meta.cutoff + reconciliationStatus (server/src/services/dashboard.js:68).",
+      "tests": [],
+      "note": "The from/to filters are not applied to the card queries, so the cut-off is cosmetic for most figures."
+    },
+    {
+      "id": "R-MD-1",
+      "priority": "P-B",
+      "requirement": "Registration: group types, member roster, demographics, leadership appointments, consent, documents, branch assignment.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "server/src/routes/groups.js; persons/memberships/leaderships/file_objects tables.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-MD-2",
+      "priority": "P-B",
+      "requirement": "Meetings: schedule, attendance, percentages, minutes, comments, actions, policy-permitted images.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "server/src/routes/meetings.js; server/src/services/attendance.js.",
+      "tests": [],
+      "note": "Attendance maths is tested (CHK:attendance_formula/zero/group); the full meeting module and meeting-scoped comments are not."
+    },
+    {
+      "id": "R-MD-3",
+      "priority": "P-A",
+      "requirement": "Payments: individual entries, categories, locked submissions, received funds, reconciliation, verification, correction history.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "server/src/services/payments.js; server/src/services/cash.js; web/src/pages/Payments.jsx.",
+      "tests": [
+        "CHK:payment_controls",
+        "CHK:payment_shortage",
+        "CHK:correction_separation",
+        "CHK:cash_three_steps"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-MD-4",
+      "priority": "P-A",
+      "requirement": "Group borrowing: application, resolution, appraisal, Operations review, approval, offer, confirmed disbursement.",
+      "status": "PARTIAL",
+      "implementation": "server/src/services/loans.js; server/src/routes/loans.js.",
+      "tests": [
+        "CHK:loan_controls",
+        "CHK:disbursement_ops",
+        "CHK:disburser_separation"
+      ],
+      "note": "Chain is implemented and tested, but liability structure, delegated approval authority, borrower verification and decision owner are missing (see R-LN-5, R-LN-7, R-LN-8, R-LN-9)."
+    },
+    {
+      "id": "R-MD-5",
+      "priority": "P-C",
+      "requirement": "Learning: videos, PDFs and short lessons, basic search, assignments, completion history.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "learning_items/assignments/progress (schema.sql:440-471); server/src/routes/support.js; Learning.jsx.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-MD-6",
+      "priority": "P-C",
+      "requirement": "Dashboards: group and member totals, demographics, disbursement, outstanding balances, arrears, performance profiles.",
+      "status": "PARTIAL",
+      "implementation": "server/src/services/dashboard.js; web/src/pages/Dashboard.jsx.",
+      "tests": [
+        "CHK:dashboard_totals"
+      ],
+      "note": "Cards exist but cut-off/filters/drill-down gaps are tracked at R-DB-1, R-DB-4, R-DB-10, R-DB-12."
+    },
+    {
+      "id": "R-MD-7",
+      "priority": "P-C",
+      "requirement": "Back office: queues, scoped permissions, disputes, reports, audit trail, configuration, integration exceptions.",
+      "status": "PARTIAL",
+      "implementation": "web/src/pages/Admin.jsx; server/src/routes/admin.js; payments queues route.",
+      "tests": [
+        "NEG:4 IT Admin verifying and approving",
+        "NEG:14 Staff user creation is IT Admin only"
+      ],
+      "note": "No reports module; integration exceptions are listed for IT admin only."
+    },
+    {
+      "id": "R-MD-8",
+      "priority": "P-C",
+      "requirement": "Notifications: meeting and payment status, information requests, responsible follow-up.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "notifications + outbound_messages tables; notify.js; GET /notifications.",
+      "tests": [
+        "UNIT:notify.test.js (provider only)"
+      ],
+      "note": "In-app notifications exist; delivery provider is a stub (DECISION NEEDED A-021)."
+    },
+    {
+      "id": "R-MD-9",
+      "priority": "P-A",
+      "requirement": "Loan terms follow approved products; group-loan terms are never inferred from Biashara pricing.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "loans.product_limits versioned config (server/src/config.js:11-17) enforced in loans.js:40-43,183-186; no Biashara pricing anywhere in the repo.",
+      "tests": [
+        "CHK:loan_controls (over-limit rejected)"
+      ],
+      "note": "Limits are DECISION NEEDED (A-011)."
+    },
+    {
+      "id": "R-MD-10",
+      "priority": "P-C",
+      "requirement": "Deferred items are NOT built: automated numerical credit scoring, public leaderboards, general wallet, full SACCO accounting, advanced investment accounting, other-organisation apps, marketplace, quizzes, streaming, personalisation.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "Verified absent by search of server/src and web/src: no scoring, wallet, marketplace, quiz, streaming or public ranking; the ranking is labelled internal.",
+      "tests": [],
+      "note": "No automated guard prevents a deferred feature from being added later."
+    },
+    {
+      "id": "R-AC-1",
+      "priority": "P-C",
+      "requirement": "Simple language, clear status text, readable controls, usable on low-cost Android phones and limited connectivity.",
+      "status": "PARTIAL",
+      "implementation": "responsive layout (web/src/styles/responsive.css), status chips, 360 px support.",
+      "tests": [],
+      "note": "No weak-network or low-cost-device run; layout checked manually only."
+    },
+    {
+      "id": "R-AC-2",
+      "priority": "P-C",
+      "requirement": "Member interfaces simple; back office exposes control detail.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "member Home/Payments/Learning vs Admin.jsx.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-AT-1",
+      "priority": "P-B",
+      "requirement": "Individual attendance % = attended / eligible expected x 100; excludes cancelled meetings and meetings before joining or after leaving; 'Not applicable' when none expected; 6 of 8 = 75%.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "server/src/services/attendance.js:28-72.",
+      "tests": [
+        "CHK:attendance_formula",
+        "CHK:attendance_zero",
+        "CHK:attendance_integrity"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-AT-2",
+      "priority": "P-B",
+      "requirement": "Lateness and excused absence follow a versioned policy.",
+      "status": "DECISION NEEDED",
+      "implementation": "attendance.late_counts_as_present / excused_counts_as_present in policy_configs (server/src/config.js:4-5, attendance.js:23-48).",
+      "tests": [],
+      "note": "Defaults proposed in docs/ASSUMPTIONS.md A-002/A-003; management must approve. No automated test of switching the policy."
+    },
+    {
+      "id": "R-AT-3",
+      "priority": "P-B",
+      "requirement": "Group attendance uses total attended opportunities / total expected opportunities, never the average of individual percentages.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "server/src/services/attendance.js:41,57-64.",
+      "tests": [
+        "CHK:attendance_group"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-AT-4",
+      "priority": "P-B",
+      "requirement": "Disputes and amendments record original value, reason, reviewer, time.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "disputes, corrections, meeting_amendments tables (schema.sql:219-231,335-348,409-425).",
+      "tests": [
+        "CHK:correction_separation (corrections only)"
+      ],
+      "note": "No automated test for dispute/amendment field retention."
+    },
+    {
+      "id": "R-ME-1",
+      "priority": "P-B",
+      "requirement": "Meeting stores date, location, secretary, chairperson, attendance, minutes, resolutions, action owners.",
+      "status": "PARTIAL",
+      "implementation": "meetings table (schema.sql:147-165), minutes, resolutions, action_items.owner_person_id.",
+      "tests": [
+        "CHK:attendance_integrity"
+      ],
+      "note": "No per-meeting secretary/chairperson field; only group leadership and opened_by/register_confirmed_by."
+    },
+    {
+      "id": "R-ME-2",
+      "priority": "P-B",
+      "requirement": "Each photo or document has meeting reference, uploader, access scope, timestamp.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "meeting_documents + file_objects (schema.sql:209-243); signed per-user file URLs.",
+      "tests": [
+        "CHK:upload_content (type only)"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-ME-3",
+      "priority": "P-B",
+      "requirement": "Closed minutes and registers are amended only through a controlled process.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "meetings.js:151-156 block; amendment request/approve flow (:207-264); DB guard.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-ME-4",
+      "priority": "P-B",
+      "requirement": "No continuous location tracking and no facial recognition by default.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "location is typed text; Permissions-Policy geolocation=(), camera=() (server/src/index.js:40); Privacy.jsx:13.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-LE-1",
+      "priority": "P-C",
+      "requirement": "Lessons cover financial literacy, business cash flow, borrowing responsibilities, group governance, recordkeeping, fraud prevention.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "category enum (server/src/routes/support.js:36).",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-LE-2",
+      "priority": "P-C",
+      "requirement": "Each lesson records content owner, language, version, review date.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "learning_items (schema.sql:440-451); Learning.jsx:48.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-LE-3",
+      "priority": "P-C",
+      "requirement": "Opened or downloaded is separate from completed.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "learning_progress opened_at/completed_at/status (schema.sql:463-471); support.js:52-68.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-LE-4",
+      "priority": "P-C",
+      "requirement": "Learning completion never erases arrears or automatically increases lending eligibility.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "No code path joins learning progress to arrears, ranking or loan eligibility.",
+      "tests": [],
+      "note": "Holds by isolation; no test asserts it."
+    },
+    {
+      "id": "R-CM-1",
+      "priority": "P-C",
+      "requirement": "Group-visible and restricted comments.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "comments.visibility (schema.sql:434); support.js:72-97.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-CM-2",
+      "priority": "P-B",
+      "requirement": "Confidential dispute route for incorrect attendance or payments.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "POST /disputes restricted to own records; GET /disputes filtered (support.js:115-175); Disputes.jsx.",
+      "tests": [],
+      "note": "No negative test that another member cannot read a dispute."
+    },
+    {
+      "id": "R-CM-3",
+      "priority": "P-B",
+      "requirement": "Moderation and escalation rules for inappropriate content and complaints; reasons retained when content is removed.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "support.js:100-113 (status removed + moderation_reason + moderated_by); escalation.js.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-PY-1",
+      "priority": "P-A",
+      "requirement": "Three separate records: collected from member, received by Yopsa, allocated and posted.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "payment_entries / receipts / allocations / ledger_postings; server/src/services/payments.js.",
+      "tests": [
+        "CHK:dashboard_totals",
+        "CHK:payment_controls"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-PY-2",
+      "priority": "P-A",
+      "requirement": "A treasurer holding cash has not created a Yopsa receipt; pending entries never reduce the authoritative loan balance.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "recordReceipt requires verifier role (payments.js:87-108); balances only move on postToLedger.",
+      "tests": [
+        "CHK:pending_balance",
+        "CHK:cash_three_steps"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-PY-3",
+      "priority": "P-A",
+      "requirement": "Workflow: draft entries, locked group submission, independent review, verified or returned, ledger posting confirmation.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "payments.js:13-85,110-138,220-264; routes/payments.js.",
+      "tests": [
+        "CHK:payment_controls",
+        "CHK:self_verification",
+        "CHK:verifier_recorded",
+        "NEG:7 Treasurer verifying their own submission"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-PY-4",
+      "priority": "P-A",
+      "requirement": "Stored fields: payment type, member, amount, collection date, receipt date, source reference, destination.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "payment_entries (member, amount, collection_date, category); receipts (amount, receipt_date, source_ref UNIQUE, destination, evidence_ref).",
+      "tests": [
+        "CHK:payment_controls (unique reference + evidence)"
+      ],
+      "note": "Payment type is stored as 'category'."
+    },
+    {
+      "id": "R-PY-5",
+      "priority": "P-A",
+      "requirement": "One receipt supports multiple allocations; total allocations never exceed confirmed funds.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "allocateReceipt + enforce_allocation_cap trigger.",
+      "tests": [
+        "CHK:allocation_cap",
+        "CHK:allocation_cap_db",
+        "NEG:5 Forged ids and amounts"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-PY-6",
+      "priority": "P-A",
+      "requirement": "Shortage example: 10 x UGX 20,000 submitted, UGX 180,000 received shows a UGX 20,000 difference, blocks full verification, resolved by finding the funds or a logged split of fully evidenced entries, never spread arbitrarily.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "verifySubmission difference + resolveDifference receipt/partial modes (payments.js:117-193).",
+      "tests": [
+        "CHK:payment_shortage"
+      ],
+      "note": "The partial-split resolution path itself has no dedicated automated test."
+    },
+    {
+      "id": "R-PY-7",
+      "priority": "P-A",
+      "requirement": "Separate loan repayments, savings, shares, fines, subscriptions, other contributions; internal group money never shown as Yopsa-held without a receipt and correct account relationship.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "category enum validated on entries and allocations; member_loans kept separate.",
+      "tests": [
+        "CHK:member_loans_separate",
+        "CHK:payment_controls"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-PY-8",
+      "priority": "P-A",
+      "requirement": "Receipts checked against independent source evidence; a screenshot alone is not enough.",
+      "status": "PARTIAL",
+      "implementation": "recordReceipt requires unique sourceRef and mandatory evidenceRef; UI copy states a screenshot alone is not enough.",
+      "tests": [
+        "CHK:payment_controls"
+      ],
+      "note": "The independent source is a reference string; there is no automated cross-check against a bank or mobile-money statement."
+    },
+    {
+      "id": "R-PY-9",
+      "priority": "P-A",
+      "requirement": "No duplicates or repeated posting on device retry or repeated provider message.",
+      "status": "PARTIAL",
+      "implementation": "withIdempotency on every payment write; posted submissions cannot be re-posted.",
+      "tests": [
+        "CHK:idempotency",
+        "NEG:6 Replayed request"
+      ],
+      "note": "Device retry is covered. There is no inbound provider/webhook message path, so repeated provider messages cannot be deduplicated."
+    },
+    {
+      "id": "R-PY-10",
+      "priority": "P-A",
+      "requirement": "Submitted and verified entries are locked; corrections use linked versions, reversals or adjustments with independent authorisation.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "payment_entry_guard trigger; requestCorrection/approveCorrection (payments.js:269-308).",
+      "tests": [
+        "CHK:locked_entry_db",
+        "CHK:correction_separation"
+      ],
+      "note": "Corrections are linked field-level changes with an independent approver, not separate reversal rows."
+    },
+    {
+      "id": "R-PY-11",
+      "priority": "P-A",
+      "requirement": "Verification succeeds but posting fails: Posting pending and a Finance exception.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "postToLedger catch path (payments.js:238-264).",
+      "tests": [
+        "CHK:posting_failure"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-PY-12",
+      "priority": "P-A",
+      "requirement": "Controlled cash receipt, handover and deposit reconciliation for authorised collectors.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "server/src/services/cash.js; cash_reconciliation_guard trigger.",
+      "tests": [
+        "CHK:cash_three_steps",
+        "CHK:cash_readonly_management"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-PY-13",
+      "priority": "P-A",
+      "requirement": "Audit evidence: creator, verifier, approver, timestamps, original and corrected values, reasons, source references.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "audit_logs + corrections before/after + receipts source_ref/evidence_ref.",
+      "tests": [
+        "CHK:audit_chain",
+        "CHK:correction_separation"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-PY-14",
+      "priority": "P-C",
+      "requirement": "Every report distinguishes submitted, verified and posted values.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard flows card (dashboard.js:38-49).",
+      "tests": [
+        "CHK:dashboard_totals (flows 8/3/1)"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-PY-15",
+      "priority": "P-A",
+      "requirement": "No direct database editing to hide discrepancies (database controls enforce this).",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "pamoja_app privileges, RLS, append-only audit and money triggers (schema.sql:980-1010).",
+      "tests": [
+        "CHK:audit_append_only_db",
+        "CHK:locked_entry_db",
+        "CI:verify Database proofs as pamoja_app"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LN-1",
+      "priority": "P-B",
+      "requirement": "'Apply for a Yopsa group loan' exists in the group workspace, available to an authorised representative only; ordinary members cannot bind the group.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "POST /loans + authorisedRep (loans.js:30,37); Loans.jsx 'Apply for a group loan'; GroupDetail Loans tab.",
+      "tests": [
+        "CHK:loan_controls"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LN-2",
+      "priority": "P-A",
+      "requirement": "Internal member-loan requests are a separate workflow.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "member_loans table + services/memberLoans.js + /member-loans routes.",
+      "tests": [
+        "CHK:member_loans_separate"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LN-3",
+      "priority": "P-B",
+      "requirement": "Application captures product, amount, purpose, term, repayment source, existing debts, cash flow, member allocation, proposed security and guarantees.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "loan_applications columns (schema.sql:350-373); Loans.jsx form.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-LN-4",
+      "priority": "P-B",
+      "requirement": "Attach group borrowing resolution, evidence of required quorum, authorised signatories.",
+      "status": "PARTIAL",
+      "implementation": "resolution_ref and quorum_evidence_ref mandatory at submit (loans.js:87); documents upload.",
+      "tests": [],
+      "note": "Authorised signatory evidence is not required; only the authorised_representative leadership position."
+    },
+    {
+      "id": "R-LN-5",
+      "priority": "P-A",
+      "requirement": "The agreement identifies the actual borrower and liability structure; no assumed collective guarantee.",
+      "status": "MISSING",
+      "implementation": "None: no loan agreement entity, no liability-structure field, no statement of borrower liability in code.",
+      "tests": [],
+      "note": "Only group_id + authorised_person_id exist. Docs claim it (STATE_MACHINES.md) without implementation."
+    },
+    {
+      "id": "R-LN-6",
+      "priority": "P-A",
+      "requirement": "Chain: group authorisation, officer appraisal, mandatory Operations review, delegated approval or committee decision, group acceptance of offer, confirmed disbursement.",
+      "status": "PARTIAL",
+      "implementation": "TRANSITIONS (loans.js:12-23) with mandatory Operations review.",
+      "tests": [
+        "CHK:disbursement_ops",
+        "CHK:disburser_separation",
+        "NEG:9 Disbursing without Operations review"
+      ],
+      "note": "Delegated approval and committee decision are missing."
+    },
+    {
+      "id": "R-LN-7",
+      "priority": "P-A",
+      "requirement": "Borrower verification, no self-approval, guarantor check for loans above UGX 500,000.",
+      "status": "PARTIAL",
+      "implementation": "loans.js:97-108 (self-approval, guarantor threshold).",
+      "tests": [
+        "CHK:loan_controls (noGuarantor)",
+        "NEG:8 Approver approving their own application"
+      ],
+      "note": "No borrower/KYC verification step is recorded. Guarantor rule is DECISION NEEDED (A-010)."
+    },
+    {
+      "id": "R-LN-8",
+      "priority": "P-A",
+      "requirement": "Product limits and approval authorities are current, configurable and approved.",
+      "status": "PARTIAL",
+      "implementation": "loans.product_limits versioned and enforced; loans.approval_authority defined in config only.",
+      "tests": [
+        "CHK:loan_controls (over-limit)"
+      ],
+      "note": "Approval authorities are never read, so a single credit_approver can approve any amount. Values are DECISION NEEDED (A-011, A-012)."
+    },
+    {
+      "id": "R-LN-9",
+      "priority": "P-B",
+      "requirement": "Shows application status, responsible owner, pending requirements, decision history.",
+      "status": "PARTIAL",
+      "implementation": "status tracker + approval_steps trail (LoanDetail.jsx).",
+      "tests": [],
+      "note": "No responsible owner field and no structured pending-requirements list."
+    },
+    {
+      "id": "R-LN-10",
+      "priority": "P-A",
+      "requirement": "Material changes after approval require re-approval; approval is not disbursement.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "changeLoanMaterial (loans.js:176-196); separate disbursements.",
+      "tests": [
+        "CHK:loan_controls (reapproval)",
+        "CHK:disbursement_ops"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LN-11",
+      "priority": "P-B",
+      "requirement": "Repeat applications consider existing obligations and affordability; attendance alone does not justify lending.",
+      "status": "PARTIAL",
+      "implementation": "existing_debts captured and performance profile shown to the approver.",
+      "tests": [],
+      "note": "No enforced affordability rule or explicit 'attendance alone is insufficient' check in the loan workflow."
+    },
+    {
+      "id": "R-LN-12",
+      "priority": "P-B",
+      "requirement": "Transparent performance profile: verified repayment behaviour, attendance, completed cycles, arrears, disputes, data completeness; individual history kept alongside group history.",
+      "status": "PARTIAL",
+      "implementation": "performanceProfile (loans.js:200-222); GET /groups/:id/performance.",
+      "tests": [],
+      "note": "Group profile complete; individual member history is not shown alongside it on the loan decision screen."
+    },
+    {
+      "id": "R-LN-13",
+      "priority": "P-A",
+      "requirement": "No numerical credit score.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "No score in loan code; ranking score never imported by loans.js; labels state 'not a credit score'.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-DB-1",
+      "priority": "P-C",
+      "requirement": "Total groups: distinct at cut-off with status breakdown, active shown clearly.",
+      "status": "PARTIAL",
+      "implementation": "dashboard.js:15-21,70 statusBreakdown.",
+      "tests": [
+        "CHK:dashboard_totals"
+      ],
+      "note": "No cut-off date is applied to the group count."
+    },
+    {
+      "id": "R-DB-2",
+      "priority": "P-C",
+      "requirement": "Total members: distinct active people; memberships reported separately.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard.js:23-26,71 (COUNT(DISTINCT person_id) vs memberships).",
+      "tests": [
+        "CHK:dashboard_totals (people 63/63, memberships 63/63)"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-DB-3",
+      "priority": "P-C",
+      "requirement": "Female and male members self-reported, plus other and not stated; totals reconcile.",
+      "status": "PARTIAL",
+      "implementation": "dashboard.js:27-29 gender breakdown; gender enum enforced.",
+      "tests": [],
+      "note": "No assertion that the gender totals reconcile to the people total."
+    },
+    {
+      "id": "R-DB-4",
+      "priority": "P-C",
+      "requirement": "Loans advanced count: distinct loans actually disbursed in period.",
+      "status": "PARTIAL",
+      "implementation": "dashboard.js:31-33 COUNT(*) over disbursements.",
+      "tests": [],
+      "note": "Counts disbursement tranches, not distinct loans, and applies no period filter."
+    },
+    {
+      "id": "R-DB-5",
+      "priority": "P-C",
+      "requirement": "Loans advanced value: confirmed principal disbursed, each tranche once.",
+      "status": "PARTIAL",
+      "implementation": "SUM(disbursements.amount).",
+      "tests": [
+        "CHK:idempotency (payment path, not disbursement)"
+      ],
+      "note": "No period filter and no cumulative cap across tranches."
+    },
+    {
+      "id": "R-DB-6",
+      "priority": "P-C",
+      "requirement": "Outstanding principal from the approved ledger at the as-of date.",
+      "status": "PARTIAL",
+      "implementation": "LedgerAdapter.getBalances over mock_ledger_accounts.",
+      "tests": [
+        "CHK:pending_balance"
+      ],
+      "note": "Current balance only; no as-of date."
+    },
+    {
+      "id": "R-DB-7",
+      "priority": "P-C",
+      "requirement": "Total payable: principal plus recognised unpaid interest or profit and fees, shown separately.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "dashboard.js:36-38,73 principal/interest/fees separate.",
+      "tests": [
+        "CHK:dashboard_totals (principal equality)"
+      ],
+      "note": "'Recognised' interest is whatever the ledger adapter holds."
+    },
+    {
+      "id": "R-DB-8",
+      "priority": "P-C",
+      "requirement": "Arrears and collections: due vs posted, verified receipts, unallocated funds, posting failures.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "dashboard.js:44-62,74.",
+      "tests": [],
+      "note": "Card combines due/overdue, receipts, unallocated and open exceptions; no automated reconciliation test for the card."
+    },
+    {
+      "id": "R-DB-9",
+      "priority": "P-C",
+      "requirement": "Top ten groups: eligible borrowing groups under the approved policy with component explanations.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard.js:64-66,81; Ranking.jsx components and exclusion reasons.",
+      "tests": [
+        "CHK:dashboard_totals (top <= 10, exclusions)"
+      ],
+      "note": "Component explanations are on the Ranking screen; the dashboard table shows score/attendance/loans/flags only."
+    },
+    {
+      "id": "R-DB-10",
+      "priority": "P-C",
+      "requirement": "Filters: entity, branch, district, group type, officer, product, reporting period.",
+      "status": "PARTIAL",
+      "implementation": "dashboard.js:5-7 branchId/groupType/officerId/from/to.",
+      "tests": [],
+      "note": "Entity, district and product filters missing; from/to are not applied to card queries."
+    },
+    {
+      "id": "R-DB-11",
+      "priority": "P-C",
+      "requirement": "Last refresh, financial cut-off and reconciliation status shown.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "dashboard.js:68 meta; Dashboard.jsx PageHead.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-DB-12",
+      "priority": "P-C",
+      "requirement": "Every card drills down to matching detail and exports.",
+      "status": "PARTIAL",
+      "implementation": "drilldown() + audited CSV export for groups, members, loansAdvanced, flows, arrears.",
+      "tests": [],
+      "note": "Drill-down and audited CSV export exist for five cards; missing for outstandingPrincipal, totalPayable and topTen. Export OTP path has no automated test."
+    },
+    {
+      "id": "R-DB-13",
+      "priority": "P-C",
+      "requirement": "Historical branch and membership dates preserved.",
+      "status": "PARTIAL",
+      "implementation": "memberships join_date/leave_date end-dating; groups.branch_id is current only.",
+      "tests": [
+        "CHK:hard_delete_guard (memberships)"
+      ],
+      "note": "No branch-history table or branch-change function."
+    },
+    {
+      "id": "R-RK-1",
+      "priority": "P-C",
+      "requirement": "Trailing 90-day window; adequate loan and meeting history required.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "ranking.window_days 90; min loans/meetings (ranking.js:57-67).",
+      "tests": [],
+      "note": "Minimum history values are DECISION NEEDED (A-013)."
+    },
+    {
+      "id": "R-RK-2",
+      "priority": "P-C",
+      "requirement": "Weights: on-time repayment 50, arrears control 25, attendance 15, complete meeting records 10; management approval before configuration.",
+      "status": "DECISION NEEDED",
+      "implementation": "ranking.weights defaults; ranking_policy_versions propose/approve by a different manager.",
+      "tests": [],
+      "note": "Weights are proposed, not approved (A-013). No automated test of the approve-before-activate rule."
+    },
+    {
+      "id": "R-RK-3",
+      "priority": "P-C",
+      "requirement": "Exclude groups with loans more than 30 days overdue; flag restructures and material disputes.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "ranking.js:66,77.",
+      "tests": [
+        "CHK:dashboard_totals (31d excluded, 30d not)"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-RK-4",
+      "priority": "P-C",
+      "requirement": "Rank only eligible groups; fewer than ten if fewer qualify.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "ranking.js:87 eligibleCount + slice(0,10).",
+      "tests": [
+        "CHK:dashboard_totals (top <= 10)"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-RK-5",
+      "priority": "P-C",
+      "requirement": "Policy version and inputs retained; tie-breaks explained; historical snapshots preserved.",
+      "status": "PARTIAL",
+      "implementation": "ranking_policy_versions, ranking_snapshots, tie_break stored.",
+      "tests": [],
+      "note": "Tie-break reasoning is not shown to the user."
+    },
+    {
+      "id": "R-RK-6",
+      "priority": "P-C",
+      "requirement": "Labelled an internal operational ranking, not a credit score, public endorsement or automatic loan approval.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "ranking.js:91 label; Dashboard/Ranking copy.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-AR-1",
+      "priority": "P-A",
+      "requirement": "Member and leadership client, officer interface and browser back office on one backend.",
+      "status": "PARTIAL",
+      "implementation": "One Node API (server/) serving web/src for all surfaces.",
+      "tests": [],
+      "note": "A second Go backend (backend/) and a Flutter client (app/) remain in the repository, unwired to the running stack."
+    },
+    {
+      "id": "R-AR-2",
+      "priority": "P-A",
+      "requirement": "Pamoja owns meeting and operational records; the ledger owns contractual schedules, posted balances and accounting; ledger adapter with a documented real-interface skeleton and no assumed Alogsys availability.",
+      "status": "PARTIAL",
+      "implementation": "server/src/ledger.js (mock adapter only); docs/ADR/0008-ledger-adapter.md.",
+      "tests": [
+        "CHK:posting_failure",
+        "CHK:pending_balance"
+      ],
+      "note": "Only a mock adapter exists; no documented Alogsys interface skeleton beyond the adapter boundary."
+    },
+    {
+      "id": "R-OF-1",
+      "priority": "P-B",
+      "requirement": "Draft attendance, comments and payment entries offline with clear pending status and later synchronisation.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "web/src/drafts.js (localStorage + idempotency key + pending); service worker caches shell only.",
+      "tests": [],
+      "note": "No offline end-to-end test."
+    },
+    {
+      "id": "R-OF-2",
+      "priority": "P-A",
+      "requirement": "Final verification, approvals and posting require the server.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "Sensitive routes require server session + step-up + OTP; UI blocks them offline.",
+      "tests": [],
+      "note": "Server-side separation is tested (NEG:7/8/9); the offline UI block itself has no automated test."
+    },
+    {
+      "id": "R-OF-3",
+      "priority": "P-B",
+      "requirement": "Conflicting edits are reviewed, not overwritten.",
+      "status": "PARTIAL",
+      "implementation": "Idempotency mismatch 409; failed draft sync shows 'Needs review' (Home.jsx:69).",
+      "tests": [
+        "CHK:idempotency",
+        "NEG:6 Replayed request"
+      ],
+      "note": "No field-level conflict comparison or review workflow; only a sync error state."
+    },
+    {
+      "id": "R-OF-4",
+      "priority": "P-A",
+      "requirement": "Sensitive device storage encrypted; shared phones protected.",
+      "status": "PARTIAL",
+      "implementation": "Drafts in localStorage (not encrypted); clear on sign-out; short idle timeout; session cookies HttpOnly/Secure.",
+      "tests": [
+        "NEG:15"
+      ],
+      "note": "Shared-phone controls exist, but device storage is plain localStorage."
+    },
+    {
+      "id": "R-IG-1",
+      "priority": "P-D",
+      "requirement": "Notices explain use, access, retention, corrections and sharing.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "web/src/pages/Privacy.jsx; docs/DATA_PROTECTION.md.",
+      "tests": [],
+      "note": "Retention periods are DECISION NEEDED (A-006)."
+    },
+    {
+      "id": "R-IG-2",
+      "priority": "P-A",
+      "requirement": "Collect only what is necessary; never sell personal data; no default external access to borrower records.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "RLS, field masking, same-origin only, no CORS.",
+      "tests": [
+        "NEG:1 Member reading another member's payments",
+        "CHK:cross_group",
+        "CI:verify Database proofs as pamoja_app"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-IG-3",
+      "priority": "P-D",
+      "requirement": "Yopsa owns or has documented rights to code, configuration and data (export capability).",
+      "status": "PARTIAL",
+      "implementation": "Audited CSV exports for dashboard cards; auditor export grant; docs/OWNER_ACCESS.md.",
+      "tests": [],
+      "note": "No full-database or per-group data export for ownership/handover."
+    },
+    {
+      "id": "R-SC-1",
+      "priority": "P-A",
+      "requirement": "Private attachment storage, encrypted transport, monitored logs, tested backups.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "Signed short-lived file URLs (files.js); Caddy TLS in prod compose; structured logs; scripts/backup.sh.",
+      "tests": [
+        "CHK:upload_content"
+      ],
+      "note": "Backup tested only through the local drill described in docs/PROGRESS.md, not in this run or in CI."
+    },
+    {
+      "id": "R-SC-2",
+      "priority": "P-A",
+      "requirement": "Recovery targets configurable, starting at no more than 24 hours data loss and 8 hours recovery, with a restore drill.",
+      "status": "PARTIAL",
+      "implementation": "backup.rpo_hours/rto_hours (A-007); scripts/restore-drill.sh.",
+      "tests": [],
+      "note": "Targets are DECISION NEEDED (A-007). The drill has not been run against real object storage in this environment."
+    },
+    {
+      "id": "R-OP-1",
+      "priority": "P-D",
+      "requirement": "Monitoring of availability, crashes, queues, security, failed posting and backup results.",
+      "status": "PARTIAL",
+      "implementation": "scripts/monitor.sh (disk, certificate, failed jobs, audit chain, backup age); job_runs and finance_exceptions screens.",
+      "tests": [],
+      "note": "No crash/availability alerting wired; monitor is syntax-checked only."
+    },
+    {
+      "id": "R-OP-2",
+      "priority": "P-D",
+      "requirement": "Handover documents: build instructions, architecture, integration mappings, migrations, backup procedures, release records; no reliance on one developer's account.",
+      "status": "COMPLETE, NOT YET TESTED",
+      "implementation": "docs/ARCHITECTURE.md, ERD.md, STATE_MACHINES.md, DEPLOYMENT.md, migrations, OWNER_ACCESS.md, scripts/deploy.sh.",
+      "tests": [],
+      "note": "No formal release-record document; ownership of accounts is a deployment action."
+    },
+    {
+      "id": "R-OP-3",
+      "priority": "P-D",
+      "requirement": "Google Play policy register covering group lending and meeting photos (documented decision; no assumptions of exemption).",
+      "status": "MISSING",
+      "implementation": "None: docs/STORE_POLICY_REGISTER.md does not exist.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-OP-4",
+      "priority": "P-D",
+      "requirement": "Role-based user guides and training material using the Yopsa identity.",
+      "status": "MISSING",
+      "implementation": "None: docs/USER_GUIDES/ does not exist.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-LA-1",
+      "priority": "P-A",
+      "requirement": "Tested access separation.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "authz + RLS.",
+      "tests": [
+        "CHK:cross_branch",
+        "CHK:cross_group",
+        "CHK:cross_group_treasurer",
+        "CHK:cross_group_secretary",
+        "NEG:1",
+        "NEG:2",
+        "NEG:3"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LA-2",
+      "priority": "P-A",
+      "requirement": "No self-verification.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "payments/loans separation checks.",
+      "tests": [
+        "CHK:self_verification",
+        "CHK:verifier_recorded",
+        "NEG:7",
+        "NEG:8"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LA-3",
+      "priority": "P-B",
+      "requirement": "Correct attendance.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "services/attendance.js.",
+      "tests": [
+        "CHK:attendance_formula",
+        "CHK:attendance_zero",
+        "CHK:attendance_group",
+        "CHK:attendance_integrity"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LA-4",
+      "priority": "P-A",
+      "requirement": "No duplicate posting.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "withIdempotency + posted-state guard.",
+      "tests": [
+        "CHK:idempotency",
+        "NEG:6 Replayed request"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LA-5",
+      "priority": "P-A",
+      "requirement": "Clear discrepancy handling.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "difference status, resolve modes, Finance exceptions, disputes.",
+      "tests": [
+        "CHK:payment_shortage",
+        "CHK:posting_failure"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LA-6",
+      "priority": "P-A",
+      "requirement": "Mandatory Operations review.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "loans.js mandatory review gate.",
+      "tests": [
+        "CHK:disbursement_ops",
+        "NEG:9 Disbursing without Operations review"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LA-7",
+      "priority": "P-C",
+      "requirement": "Reconciled dashboard metrics.",
+      "status": "PARTIAL",
+      "implementation": "dashboard.js.",
+      "tests": [
+        "CHK:dashboard_totals"
+      ],
+      "note": "Only people/memberships, top-ten and exclusion rules are reconciled in the check; other cards (loans advanced distinctness, cut-off, drill-down) are not."
+    },
+    {
+      "id": "R-LA-8",
+      "priority": "P-C",
+      "requirement": "Explainable ranking.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "ranking.js components + policy version.",
+      "tests": [
+        "CHK:dashboard_totals (31 vs 30, top <= 10)"
+      ],
+      "note": ""
+    },
+    {
+      "id": "R-LA-9",
+      "priority": "P-A",
+      "requirement": "Successful restore.",
+      "status": "PARTIAL",
+      "implementation": "scripts/restore-drill.sh with LIVE_COMPARE modes.",
+      "tests": [],
+      "note": "Not run in this environment; no CI job. Needs real object storage and the offline age key."
+    },
+    {
+      "id": "R-LA-10",
+      "priority": "P-B",
+      "requirement": "Usable weak-network workflows.",
+      "status": "MISSING",
+      "implementation": "Offline drafts exist, but no throttled-network run.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-LA-11",
+      "priority": "P-A",
+      "requirement": "A data leak, duplicate financial event or materially wrong balance blocks launch (an automated launch-gate check exists).",
+      "status": "MISSING",
+      "implementation": "None: CI runs the suites with count floors but has no launch-gate job that fails specifically on leak/duplicate/balance regressions.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-SM-1",
+      "priority": "P-C",
+      "requirement": "Success measures available as an admin report: active groups by recent confirmed activity, recorded meetings, verified payment turnaround, unresolved differences, posting errors, application cycle time, complaints, report completeness; cost per active group as a manually entered input.",
+      "status": "MISSING",
+      "implementation": "None. Closest: /admin/verifier-coverage and dashboard cards.",
+      "tests": [],
+      "note": ""
+    },
+    {
+      "id": "R-SM-2",
+      "priority": "P-D",
+      "requirement": "A launch acceptance checklist screen or document with sign-off fields (sponsor, Operations, Finance, Risk and Compliance, IT lead) that is not editable by non-admins.",
+      "status": "MISSING",
+      "implementation": "None: no screen, table or document with sign-off fields.",
+      "tests": [],
+      "note": ""
+    }
+  ],
+  "decisions_needed": [
+    {
+      "key": "attendance.late_counts_as_present / excused_counts_as_present",
+      "default": "true / false",
+      "owner": "Management",
+      "ref": "A-002, A-003",
+      "reqs": [
+        "R-AT-2"
+      ]
+    },
+    {
+      "key": "photos.enabled",
+      "default": "false",
+      "owner": "Management + DPO",
+      "ref": "A-005",
+      "reqs": [
+        "R-WF-7"
+      ]
+    },
+    {
+      "key": "retention.*",
+      "default": "financial/audit 7y, disputes 3y, learning 2y, sessions 90d, logs 90d",
+      "owner": "Management + legal",
+      "ref": "A-006",
+      "reqs": [
+        "R-IG-1"
+      ]
+    },
+    {
+      "key": "backup.rpo_hours / rto_hours",
+      "default": "24 h / 8 h",
+      "owner": "Management",
+      "ref": "A-007",
+      "reqs": [
+        "R-SC-2",
+        "R-LA-9"
+      ]
+    },
+    {
+      "key": "loans.guarantor_threshold_ugx",
+      "default": "500,000",
+      "owner": "Management",
+      "ref": "A-010",
+      "reqs": [
+        "R-LN-7"
+      ]
+    },
+    {
+      "key": "loans.product_limits",
+      "default": "per-type placeholder bands",
+      "owner": "Management",
+      "ref": "A-011",
+      "reqs": [
+        "R-LN-8",
+        "R-MD-9"
+      ]
+    },
+    {
+      "key": "loans.approval_authority",
+      "default": "credit_approver <= 5M; committee <= 20M; two approvers above",
+      "owner": "Management",
+      "ref": "A-012",
+      "reqs": [
+        "R-LN-8"
+      ]
+    },
+    {
+      "key": "ranking.window_days / min_loans / min_meetings / weights / tie_break",
+      "default": "90 / 1 / 4 / 50-25-15-10",
+      "owner": "Management",
+      "ref": "A-013",
+      "reqs": [
+        "R-RK-1",
+        "R-RK-2"
+      ]
+    },
+    {
+      "key": "notifications.sms_provider",
+      "default": "stub adapter",
+      "owner": "IT + Management",
+      "ref": "A-021",
+      "reqs": [
+        "R-MD-8",
+        "R-WF-15"
+      ]
+    }
+  ]
+}
