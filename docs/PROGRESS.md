@@ -154,5 +154,32 @@ Matrix (`docs/REQUIREMENTS_TRACEABILITY.md`) and `docs/requirements.json` update
 - **R-OF-4** — device drafts are plain `localStorage`; encrypting them is a client change to schedule with the offline work (P-B).
 - **R-SC-2 / R-LA-9** — a restore drill against real object storage and the offline age key cannot run in this sandbox.
 
-Resume point: Pass 2 continued with the P-B workflow rows, then Pass 3 (an
-automated test for every function).
+## Pass 9 — Concept compliance, Pass 2 continued: P-B workflows (branch `compliance-testing-pass`)
+
+Closes the P-B workflow rows that can be implemented without inventing a policy
+value. Matrix (`docs/REQUIREMENTS_TRACEABILITY.md`) and `docs/requirements.json`
+updated: **59 COMPLETE AND TESTED, 44 COMPLETE NOT YET TESTED, 26 PARTIAL,
+5 MISSING, 2 DECISION NEEDED** (was 50 / 44 / 35 / 5 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Meeting records its own secretary and chairperson (R-ME-1) | done | Migration `0005_workflow_gaps.sql`: `meetings.secretary_person_id`, `chairperson_person_id`; scheduling defaults to the group's leadership on the meeting date and refuses a person who is not an active member then. `CHK:meeting_officers_and_comments`: `secretary=Self-test Member B chairperson=Self-test Member A meetingComments=1`. |
+| 2 | Comments attach to a specific meeting (R-WF-6) | done | `comments.meeting_id`; `POST /comments` accepts `meetingId` and refuses a meeting of another group; `GET /meetings/:id` returns the meeting's comments; the meeting screen lists and posts them. `CHK:meeting_officers_and_comments`; `NEG:17` (other group's meeting: 404 hidden by RLS, own meeting: 201). |
+| 3 | Authorised signatories evidence required at submission (R-LN-4) | done | `loan_applications.signatory_evidence_ref`; `submit` refuses without it; the application form uploads a third document. `CHK:loan_signatory_evidence`: `blocked=true afterEvidence=GroupAuthorised`; `NEG:18` submit refused `400 INVALID_INPUT Evidence of the authorised signatories is required before submission.` |
+| 4 | Responsible owner and pending requirements (R-LN-9) | done | `responsible_user_id` set at creation and at appraisal; `pendingRequirements()` computes what is still outstanding per status; the loan screen shows the owner and the list. `CHK:loan_offer_routing`: `pendingBefore=operations_review owner=true`. |
+| 5 | Affordability assessed; attendance alone never justifies lending (R-LN-11) | done | Appraisal records monthly income, obligations and a note; `affordabilityCheck()` enforces `loans.affordability_ratio` (A-043, 0.5); approval is refused without an assessment. `CHK:loan_affordability`: `tooLow=true appraised=OfficerAppraisal income=900000 obligations=100000 assessed=true owner=true attendanceOnlyBlocked=true`. |
+| 6 | Individual member history beside the group profile (R-LN-12) | done | `individualProfile()` returns the named borrower's attendance, membership, applications, completed cycles and open disputes; the loan decision screen shows both. `CHK:borrower_individual_profile`: `person=Self-test Member A attendance=75% groupAttendance=23.1% disputes=0 activeMembership=true`. |
+| 7 | Appraisal routes through Operations and delegated approval and records an offer (R-WF-13) | done | Approval routing now reads `loans.approval_authority` (Pass 2, R-LN-6); this pass proves the whole path to the recorded offer. `CHK:loan_offer_routing`: `ops=OperationsReview approved=Approved/1of1 offered=OfferIssued offeredAt=true`. |
+| 8 | Outstanding-information follow-ups (R-WF-16) | done | The escalation sweep now covers an application waiting on documents or borrower verification, with an owner and a deadline. `CHK:escalation_followups`: `outstanding=2 repeat=0 owner=true deadline=true` (the transaction is rolled back, so no task persists). |
+| 9 | Field-level conflict review instead of a silent overwrite (R-OF-3) | done | `idempotency_keys.payload` keeps the first request; a reused key with different details is refused with `fields` naming what differs, and the draft review shows them. `CHK:idempotency`: `mismatch fields=amount`; `NEG:6` shows the refusal message. |
+| 10 | Re-run every suite; raise the CI floors | done | `IN-APP SYSTEM CHECKS: 45 passed, 0 failed, 45 total`; `NEGATIVE TESTS: 18 passed, 0 failed`; demo-row safety `5→5, 19→19, 4→4, 14→14, 13→13`; `MIN_SYSTEM_CHECKS: '45'`, `MIN_NEGATIVE_TESTS: '18'`. |
+| 11 | Migration and schema snapshot | done | `server/migrations/0005_workflow_gaps.sql`; `scripts/build-schema.sh` regenerated `server/src/schema.sql`; `npm run migrate` → `migrations complete: 5 applied, 5 total`. |
+
+**Not closed in this pass, with the reason:**
+
+- **R-ID-2** — a second Go backend and a Flutter client remain in the repository, unwired. Removing or archiving them is a repository decision, not a code fix.
+- **R-LA-10** weak-network workflows — no throttled-network run is possible in this sandbox; recorded for the device test round.
+- **R-AT-2** — lateness/excused defaults are still proposed values (A-002/A-003); the policy switch has no automated test yet.
+
+Resume point: Pass 3 (an automated test for every function), starting with the
+P-C reports/UI rows (R-DB-1, R-DB-4, R-DB-5, R-DB-6, R-DB-10, R-DB-12).

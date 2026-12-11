@@ -18,7 +18,7 @@ async function ownerForGroup(client, groupId, role) {
 
 /** Scheduled follow-ups. Every task/notification has an owner and a deadline and a dedupe key, so running twice creates no duplicates. */
 export async function runEscalations(client = { query: q }) {
-  const created = { missedMeetings: 0, arrears: 0, disputes: 0, stalledLoans: 0, actionItems: 0, escalated: 0 };
+  const created = { missedMeetings: 0, arrears: 0, disputes: 0, outstandingInfo: 0, stalledLoans: 0, actionItems: 0, escalated: 0 };
   const missed = (await client.query(
     `SELECT m.id, m.group_id, m.title, g.name AS group_name FROM meetings m JOIN groups g ON g.id=m.group_id
      WHERE m.status='scheduled' AND m.scheduled_for < now() - interval '1 day' LIMIT 100`,
@@ -47,6 +47,27 @@ export async function runEscalations(client = { query: q }) {
     if (!owner) continue;
     const t = await createTask(client, { title: `Resolve open dispute from ${new Date(d.created_at).toISOString().slice(0, 10)}`, ownerUserId: owner, deadline: addDays(today(), 2), linkedEntity: 'Dispute', linkedId: d.id, dedupeKey: `dispute-stale:${d.id}` });
     if (t) created.disputes += 1;
+  }
+  // R-WF-16: outstanding information. An application waiting on a document or
+  // on the borrower verification gets a follow-up with an owner and a deadline.
+  const outstanding = (await client.query(
+    `SELECT l.id, l.group_id, l.status, l.responsible_user_id, g.name AS group_name,
+       (l.resolution_ref IS NULL OR l.quorum_evidence_ref IS NULL OR l.signatory_evidence_ref IS NULL) AS missing_documents,
+       (l.status='OfficerAppraisal' AND l.borrower_verified_at IS NULL) AS missing_verification
+     FROM loan_applications l JOIN groups g ON g.id=l.group_id
+     WHERE l.status IN ('Draft','GroupAuthorised','OfficerAppraisal')
+       AND (l.resolution_ref IS NULL OR l.quorum_evidence_ref IS NULL OR l.signatory_evidence_ref IS NULL
+            OR (l.status='OfficerAppraisal' AND l.borrower_verified_at IS NULL))
+     LIMIT 100`,
+  )).rows;
+  for (const l of outstanding) {
+    const missing = l.missing_verification ? 'borrower verification' : 'borrowing resolution, quorum or signatory evidence';
+    const owner = l.missing_verification
+      ? l.responsible_user_id || (await ownerForGroup(client, l.group_id, 'field_officer'))
+      : (await ownerForGroup(client, l.group_id, 'secretary'));
+    if (!owner) continue;
+    const t = await createTask(client, { title: `Outstanding information: ${l.group_name} loan (${missing})`, ownerUserId: owner, deadline: addDays(today(), 2), linkedEntity: 'LoanApplication', linkedId: l.id, dedupeKey: `loan-info:${l.id}:${l.status}:${l.missing_verification}` });
+    if (t) created.outstandingInfo += 1;
   }
   const loans = (await client.query(
     `SELECT l.*, g.name AS group_name FROM loan_applications l JOIN groups g ON g.id=l.group_id

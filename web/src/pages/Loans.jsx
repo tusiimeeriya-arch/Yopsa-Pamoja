@@ -53,17 +53,19 @@ export default function Loans() {
     try {
       const resolutionFile = e.target.resolution.files[0];
       const quorumFile = e.target.quorum.files[0];
-      if (!resolutionFile || !quorumFile) { toast('Attach the borrowing resolution and quorum evidence.', 'error'); setBusy(false); return; }
-      const [resDoc, qDoc] = await Promise.all([
+      const signatoriesFile = e.target.signatories.files[0];
+      if (!resolutionFile || !quorumFile || !signatoriesFile) { toast('Attach the borrowing resolution, quorum evidence and authorised signatories evidence.', 'error'); setBusy(false); return; }
+      const [resDoc, qDoc, sigDoc] = await Promise.all([
         fileToBase64(resolutionFile).then((p) => post(`/groups/${form.groupId}/documents`, { ...p, kind: 'other' })),
         fileToBase64(quorumFile).then((p) => post(`/groups/${form.groupId}/documents`, { ...p, kind: 'other' })),
+        fileToBase64(signatoriesFile).then((p) => post(`/groups/${form.groupId}/documents`, { ...p, kind: 'other' })),
       ]);
       const payload = {
         groupId: form.groupId, product: form.product, amount: Number(form.amount), purpose: form.purpose,
         termMonths: Number(form.termMonths), repaymentSource: form.repaymentSource, existingDebts: Number(form.existingDebts || 0),
         cashFlow: form.cashFlow, memberAllocation: form.memberAllocation, security: form.security, guarantees: form.guarantees,
         borrowerType: form.borrowerType, liabilityStructure: form.liabilityStructure,
-        resolutionRef: resDoc.file.id, quorumEvidenceRef: qDoc.file.id,
+        resolutionRef: resDoc.file.id, quorumEvidenceRef: qDoc.file.id, signatoryEvidenceRef: sigDoc.file.id,
         guarantors: form.guarantorPersonId && form.guarantorAmount ? [{ personId: form.guarantorPersonId, amount: Number(form.guarantorAmount), evidenceRef: form.guarantorEvidence || 'Guarantee form' }] : [],
         idempotencyKey: crypto.randomUUID(),
       };
@@ -110,9 +112,10 @@ export default function Loans() {
             <Field label="Member allocation" htmlFor="l-alloc"><input id="l-alloc" className="input" value={form.memberAllocation} onChange={(e) => setForm((f) => ({ ...f, memberAllocation: e.target.value }))} /></Field>
             <Field label="Security" htmlFor="l-sec"><input id="l-sec" className="input" value={form.security} onChange={(e) => setForm((f) => ({ ...f, security: e.target.value }))} /></Field>
             <Field label="Guarantees" htmlFor="l-guar"><input id="l-guar" className="input" value={form.guarantees} onChange={(e) => setForm((f) => ({ ...f, guarantees: e.target.value }))} /></Field>
-            <div className="full"><h3 className="mt-2">Attachments</h3><p className="small muted">A borrowing resolution and quorum evidence are required before submission. Images or PDF, 5 MB each.</p></div>
+            <div className="full"><h3 className="mt-2">Attachments</h3><p className="small muted">The borrowing resolution, quorum evidence and authorised signatories evidence are required before submission. Images or PDF, 5 MB each.</p></div>
             <Field label="Borrowing resolution" htmlFor="l-resolution"><input id="l-resolution" name="resolution" className="input" type="file" accept="image/*,application/pdf" required /></Field>
             <Field label="Quorum evidence" htmlFor="l-quorum"><input id="l-quorum" name="quorum" className="input" type="file" accept="image/*,application/pdf" required /></Field>
+            <Field label="Authorised signatories evidence" htmlFor="l-signatories"><input id="l-signatories" name="signatories" className="input" type="file" accept="image/*,application/pdf" required /></Field>
             <div className="full"><h3 className="mt-2">Guarantor (required above UGX 500,000 at approval)</h3></div>
             <Field label="Guarantor" htmlFor="l-gperson"><select id="l-gperson" className="input" value={form.guarantorPersonId} onChange={(e) => setForm((f) => ({ ...f, guarantorPersonId: e.target.value }))}><option value="">None</option></select></Field>
             <Field label="Guarantee amount" htmlFor="l-gamount"><input id="l-gamount" className="input" type="number" min="0" value={form.guarantorAmount} onChange={(e) => setForm((f) => ({ ...f, guarantorAmount: e.target.value }))} /></Field>

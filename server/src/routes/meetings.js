@@ -22,6 +22,27 @@ async function secretaryOf(caller, group) {
   return l.rowCount > 0;
 }
 
+/**
+ * The group's holder of a leadership position on the meeting date, falling back
+ * to the current holder when no dated record covers that date (R-ME-1 default).
+ */
+async function leadershipPerson(groupId, position, onDate) {
+  const r = await q(
+    `SELECT p.id, p.full_name FROM leaderships l JOIN persons p ON p.id=l.person_id
+     WHERE l.group_id=$1 AND l.position=$2 AND l.effective_from<=$3 AND (l.effective_to IS NULL OR l.effective_to>=$3)
+     ORDER BY l.effective_from DESC LIMIT 1`,
+    [groupId, position, onDate],
+  );
+  if (r.rows[0]) return r.rows[0];
+  const current = await q(
+    `SELECT p.id, p.full_name FROM leaderships l JOIN persons p ON p.id=l.person_id
+     WHERE l.group_id=$1 AND l.position=$2 AND l.effective_from<=current_date AND (l.effective_to IS NULL OR l.effective_to>=current_date)
+     ORDER BY l.effective_from DESC LIMIT 1`,
+    [groupId, position],
+  );
+  return current.rows[0] || null;
+}
+
 async function loadMeeting(caller, id) {
   const m = (await q('SELECT * FROM meetings WHERE id=$1', [id])).rows[0];
   if (!m) throw notFound('Meeting not found.');
@@ -53,10 +74,23 @@ router.post('/meetings', asyncHandler(async (req, res) => {
   const title = str(req.body.title, 'Title', { min: 3, max: 160 });
   const scheduledFor = isoDateTime(req.body.scheduledFor, 'Scheduled date');
   const locationText = str(req.body.locationText, 'Location', { optional: true, max: 200 });
+  const meetingDate = new Date(scheduledFor).toISOString().slice(0, 10);
+  // R-ME-1: each meeting records its own secretary and chairperson, defaulting
+  // to the group's current leadership on the meeting date.
+  const pickPerson = async (inputId, position) => {
+    if (!inputId) return leadershipPerson(group.id, position, meetingDate);
+    const person = (await q('SELECT id, full_name FROM persons WHERE id=$1', [inputId])).rows[0];
+    if (!person) throw badRequest('The selected person does not exist.');
+    if (!(await membershipAt(person.id, group.id, meetingDate))) throw badRequest('The meeting secretary and chairperson must be active members on the meeting date.');
+    return person;
+  };
+  const secretary = await pickPerson(req.body.secretaryPersonId, 'secretary');
+  const chairperson = await pickPerson(req.body.chairpersonPersonId, 'chairperson');
   return tx(async (client) => {
     const m = (await client.query(
-      `INSERT INTO meetings (group_id, title, scheduled_for, location_text, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [group.id, title, scheduledFor, locationText, caller.user.id],
+      `INSERT INTO meetings (group_id, title, scheduled_for, location_text, created_by, secretary_person_id, chairperson_person_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [group.id, title, scheduledFor, locationText, caller.user.id, secretary?.id || null, chairperson?.id || null],
     )).rows[0];
     await writeAudit(client, caller, { action: 'meeting.schedule', entity: 'Meeting', entityId: m.id, after: { title, scheduledFor }, scopeType: 'Group', scopeId: group.id });
     res.status(201).json({ meeting: m });
@@ -66,7 +100,7 @@ router.post('/meetings', asyncHandler(async (req, res) => {
 router.get('/meetings/:id', asyncHandler(async (req, res) => {
   const caller = requireCaller(req);
   const { meeting, group } = await loadMeeting(caller, req.params.id);
-  const [members, attendance, minutes, resolutions, actions, documents, amendments] = await Promise.all([
+  const [members, attendance, minutes, resolutions, actions, documents, amendments, comments, officers] = await Promise.all([
     groupMembers(group.id, new Date(meeting.scheduled_for).toISOString().slice(0, 10)),
     q('SELECT a.*, p.full_name FROM attendance_records a JOIN persons p ON p.id=a.person_id WHERE a.meeting_id=$1 ORDER BY p.full_name', [meeting.id]),
     q('SELECT * FROM minutes WHERE meeting_id=$1', [meeting.id]),
@@ -74,6 +108,9 @@ router.get('/meetings/:id', asyncHandler(async (req, res) => {
     q('SELECT * FROM action_items WHERE meeting_id=$1', [meeting.id]),
     q('SELECT * FROM meeting_documents WHERE meeting_id=$1', [meeting.id]),
     q('SELECT * FROM meeting_amendments WHERE meeting_id=$1 ORDER BY created_at DESC', [meeting.id]),
+    q(`SELECT c.id, c.body, c.created_at, c.author_user_id, u.full_name AS author_name FROM comments c JOIN users u ON u.id=c.author_user_id
+       WHERE c.meeting_id=$1 AND c.status='published' ORDER BY c.created_at DESC LIMIT 200`, [meeting.id]),
+    q('SELECT (SELECT full_name FROM persons WHERE id=$1) AS secretary_name, (SELECT full_name FROM persons WHERE id=$2) AS chairperson_name', [meeting.secretary_person_id, meeting.chairperson_person_id]),
   ]);
   const manage = (await secretaryOf(caller, group)) || hasRole(caller, ['chairperson', 'field_officer'], { groupId: group.id, branchId: group.branch_id }) || isAdmin(caller) || hasRole(caller, ['management', 'auditor']);
   const myPerson = (await q('SELECT id FROM persons WHERE linked_user_id=$1', [caller.user.id])).rows[0];
@@ -85,6 +122,8 @@ router.get('/meetings/:id', asyncHandler(async (req, res) => {
     minutes: minutes.rows[0] || null,
     resolutions: resolutions.rows,
     actionItems: actions.rows,
+    comments: comments.rows,
+    officers: officers.rows[0] || { secretary_name: null, chairperson_name: null },
     documents: documents.rows.map((d) => ({ ...d, url: signedFileUrl(d.file_id, caller.user.id) })),
     amendments: amendments.rows,
     permissions: {

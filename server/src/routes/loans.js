@@ -4,7 +4,7 @@ import { requireCaller, hasRole, isAdmin } from '../authz.js';
 import { asyncHandler } from '../util.js';
 import { forbidden, notFound } from '../errors.js';
 import { guardOtp } from '../otpGuard.js';
-import { approvalPlan, changeLoanMaterial, createLoanApplication, performanceProfile, recordDisbursement, transitionLoan } from '../services/loans.js';
+import { approvalPlan, changeLoanMaterial, createLoanApplication, individualProfile, pendingRequirements, performanceProfile, recordDisbursement, transitionLoan } from '../services/loans.js';
 import { policy } from '../config.js';
 import { createMemberLoan, listMemberLoans, settleMemberLoan } from '../services/memberLoans.js';
 import { canAccessGroup, visibleGroups } from './groups.js';
@@ -46,10 +46,17 @@ router.get('/loans/:id', asyncHandler(async (req, res) => {
   const authority = await policy('loans.approval_authority');
   const approvalsRequired = approvalPlan(authority, Number(loan.amount)).length;
   const approvalsGiven = steps.rows.filter((s) => s.step === 'approve' && s.decision === 'recorded').length;
+  const approval = { required: approvalsRequired, given: approvalsGiven };
+  const [owner, borrowerProfile] = await Promise.all([
+    loan.responsible_user_id ? q('SELECT id, full_name FROM users WHERE id=$1', [loan.responsible_user_id]).then((r) => r.rows[0] || null) : null,
+    loan.borrower_person_id ? individualProfile(loan.borrower_person_id, group.id) : null,
+  ]);
   res.json({
     loan, group, steps: steps.rows, guarantors: guarantors.rows, disbursements: disbursements.rows,
     profile, ledger: ledger.rows[0] || null,
-    approval: { required: approvalsRequired, given: approvalsGiven },
+    owner, borrowerProfile,
+    pending: pendingRequirements(loan, approval),
+    approval,
     permissions: {
       canTransition: hasRole(caller, ['credit_approver', 'field_officer', 'chairperson', 'verifier'], { groupId: group.id, branchId: group.branch_id }),
       isChairperson: hasRole(caller, ['chairperson'], { groupId: group.id, branchId: group.branch_id }),

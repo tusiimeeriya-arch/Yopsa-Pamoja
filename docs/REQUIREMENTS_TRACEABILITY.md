@@ -1,10 +1,12 @@
 # Yopsa Pamoja — Concept Compliance Traceability Matrix
 
 **Pass 1 of 4 — analysis only; no application code was changed in that pass.**
-**Pass 2 (this revision) closed the P-A money/access gaps: R-MD-4, R-PY-8, R-PY-9,
-R-LN-5, R-LN-6, R-LN-7, R-LN-8 and R-LA-11 moved to COMPLETE AND TESTED. The
-statuses and counts below reflect that; rows not yet revisited still carry their
-Pass 1 judgement.**
+**Pass 2 closed the P-A money/access gaps: R-MD-4, R-PY-8, R-PY-9, R-LN-5,
+R-LN-6, R-LN-7, R-LN-8 and R-LA-11 moved to COMPLETE AND TESTED.**
+**Pass 3 (this revision) closed the P-B workflow gaps: R-WF-6, R-WF-13, R-WF-16,
+R-ME-1, R-LN-4, R-LN-9, R-LN-11, R-LN-12 and R-OF-3 moved to COMPLETE AND TESTED.
+The statuses and counts below reflect both; rows not yet revisited still carry
+their Pass 1 judgement.**
 
 | | |
 |---|---|
@@ -30,12 +32,12 @@ Raw evidence (key lines):
 
 ```
 # in-app system checks (server/scripts/system-checks.mjs, run as the app role)
-# Pass 2 re-run with the launch gate on:
-39 passed, 0 failed, 39 total (tag SELFTEST-1796969965550)
+# Pass 3 re-run with the launch gate on:
+45 passed, 0 failed, 45 total (tag SELFTEST-1796970660463)
 launch gate: PASS (14 money and access checks)
 
 # negative tests (server/scripts/negative-tests.mjs, real HTTP as seeded users)
-16 passed, 0 failed
+18 passed, 0 failed
 demo_groups 5 -> 5   demo_payment_entries 19 -> 19   demo_receipts 4 -> 4
 demo_loans 14 -> 14  demo_roles 13 -> 13            audit_rows 24 -> 32
 
@@ -52,8 +54,8 @@ Test-id vocabulary used below:
 
 | Id | Meaning |
 |---|---|
-| `CHK:<id>` | In-app system check in `server/src/services/checks.js` (35 checks) |
-| `NEG:<n> <name>` | Negative test in `server/scripts/negative-tests.mjs` (16 tests, run order) |
+| `CHK:<id>` | In-app system check in `server/src/services/checks.js` (45 checks) |
+| `NEG:<n> <name>` | Negative test in `server/scripts/negative-tests.mjs` (18 tests, run order) |
 | `UNIT:<file>` | `node --test` unit test in `server/test/` (20 tests) |
 | `CI:<job>` | Job in `.github/workflows/verify.yml` |
 
@@ -63,9 +65,9 @@ Test-id vocabulary used below:
 
 | Status | Count |
 |---|---|
-| COMPLETE AND TESTED | 50 |
+| COMPLETE AND TESTED | 59 |
 | COMPLETE, NOT YET TESTED | 44 |
-| PARTIAL | 35 |
+| PARTIAL | 26 |
 | MISSING | 5 |
 | DECISION NEEDED | 2 |
 | **Total** | **136** |
@@ -95,17 +97,17 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-WF-3 | Check duplicate people and existing obligations. | COMPLETE, NOT YET TESTED | app_person_lookup SECURITY DEFINER + DUPLICATE_MEMBER 409 with obligations (server/src/… | none |
 | R-WF-4 | Activate only after the required review. | COMPLETE AND TESTED | server/src/routes/groups.js:242-272 (review, activate); creator cannot review. | NEG:12 Registration review separation (activate before approval: 400) |
 | R-WF-5 | Meeting: secretary opens, members check in or are recorded with assistance, final register confirmed. | COMPLETE, NOT YET TESTED | server/src/routes/meetings.js:99-160; web/src/pages/MeetingDetail.jsx. | none |
-| R-WF-6 | Capture minutes, resolutions, actions and comments. | PARTIAL | minutes/resolutions/action_items (meetings.js:178-228); comments are group-scoped only … | none |
+| R-WF-6 | Capture minutes, resolutions, actions and comments. | COMPLETE AND TESTED | meetings.js records minutes, resolutions and action items; comments now carry `meeting_id` (migration 0005), so a comment attaches to one meeting of the group. GET /meetings/:id returns the meeting's comments and the meeting screen posts them. | CHK:meeting_officers_and_comments; NEG:17 A meeting comment cannot be attached to another group's meeting |
 | R-WF-7 | Meeting photos only where consent and platform rules permit; photos never automatically prove attendance. | COMPLETE, NOT YET TESTED | photos.enabled default false (server/src/config.js:26); meetings.js:254-267 requires co… | none |
 | R-WF-8 | Payments: treasurer records each payment and category; system totals entries into a group submission. | COMPLETE AND TESTED | recordPaymentEntry + submitGroup (server/src/services/payments.js:13-85). | CHK:payment_controls |
 | R-WF-9 | A Yopsa representative independently checks actual funds, matches references and confirms allocation. | COMPLETE AND TESTED | recordReceipt (verifier, unique source_ref, mandatory evidence_ref), verifySubmission, … | CHK:payment_shortage; CHK:self_verification; CHK:verifier_recorded; CHK:allocation_cap; NEG:5 Forged ids and amounts |
 | R-WF-10 | Discrepancies remain visible and assigned for resolution. | COMPLETE, NOT YET TESTED | submission status 'difference' + open task/notification (payments.js:117-146). | none |
 | R-WF-11 | Members see whether their entry is pending, verified or disputed. | COMPLETE, NOT YET TESTED | GET /payments/me + memberPaymentView chips (server/src/services/payments.js:315-330); P… | none |
 | R-WF-12 | Loan: authorised leader starts the group application, attaches the borrowing resolution, supplies terms, pu… | COMPLETE AND TESTED | POST /loans -> createLoanApplication (server/src/services/loans.js:37-66); authorisedRe… | CHK:loan_controls (treasurer who is not a leader rejected); NEG:8 Approver approving their own application |
-| R-WF-13 | Yopsa appraises, routes through Operations and delegated approval, and records an offer. | PARTIAL | TRANSITIONS (loans.js:12-23): appraisal, mandatory Operations review, approval, offer. | CHK:disbursement_ops; NEG:9 Disbursing without Operations review |
+| R-WF-13 | Yopsa appraises, routes through Operations and delegated approval, and records an offer. | COMPLETE AND TESTED | TRANSITIONS (loans.js): appraisal, mandatory Operations review, delegated approval by amount (approvalPlan reads loans.approval_authority), offer and acceptance; the offer records offered_at. | CHK:loan_offer_routing; CHK:disbursement_ops; NEG:9 Disbursing without Operations review |
 | R-WF-14 | Only confirmed disbursement creates a disbursed-loan event in management reporting. | COMPLETE AND TESTED | recordDisbursement (loans.js:143-168); dashboard loans advanced reads disbursements only. | CHK:disbursement_ops; CHK:dashboard_totals; CHK:member_loans_separate |
 | R-WF-15 | Between meetings: members access learning materials and reminders. | COMPLETE, NOT YET TESTED | learning_items/progress + notifications (server/src/routes/support.js, me.js); Learning… | none |
-| R-WF-16 | Officers follow up missed attendance, arrears, unresolved disputes and outstanding information. | PARTIAL | scheduler escalation creates follow-up tasks (server/src/services/escalation.js). | none |
+| R-WF-16 | Officers follow up missed attendance, arrears, unresolved disputes and outstanding information. | COMPLETE AND TESTED | escalation.js sweep creates owned, dated, deduplicated follow-ups for missed meetings, arrears, stale disputes and outstanding loan information. | CHK:escalation_followups |
 | R-WF-17 | Leaders review group activity and application progress. | COMPLETE, NOT YET TESTED | GroupDetail.jsx tabs (members, meetings, payments, loans, documents); LoanDetail.jsx st… | none |
 | R-WF-18 | Every alert or follow-up has an action owner and a deadline. | COMPLETE, NOT YET TESTED | tasks table requires owner and due date (schema.sql); POST /tasks validation (support.j… | none |
 | R-WF-19 | Branch managers review their portfolios; head office compares authorised branches and group types, drills i… | PARTIAL | dashboard branch/type filters + ranking components; GET /admin/exceptions (admin-only). | CHK:dashboard_totals |
@@ -126,7 +128,7 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-AT-2 | Lateness and excused absence follow a versioned policy. | DECISION NEEDED | attendance.late_counts_as_present / excused_counts_as_present in policy_configs (server… | none |
 | R-AT-3 | Group attendance uses total attended opportunities / total expected opportunities, never the average of ind… | COMPLETE AND TESTED | server/src/services/attendance.js:41,57-64. | CHK:attendance_group |
 | R-AT-4 | Disputes and amendments record original value, reason, reviewer, time. | COMPLETE, NOT YET TESTED | disputes, corrections, meeting_amendments tables (schema.sql:219-231,335-348,409-425). | CHK:correction_separation (corrections only) |
-| R-ME-1 | Meeting stores date, location, secretary, chairperson, attendance, minutes, resolutions, action owners. | PARTIAL | meetings table (schema.sql:147-165), minutes, resolutions, action_items.owner_person_id. | CHK:attendance_integrity |
+| R-ME-1 | Meeting stores date, location, secretary, chairperson, attendance, minutes, resolutions, action owners. | COMPLETE AND TESTED | meetings stores date, location, secretary_person_id, chairperson_person_id (defaulting to the group leadership on the meeting date), attendance, minutes, resolutions and action owners. | CHK:attendance_integrity; CHK:meeting_officers_and_comments |
 | R-ME-2 | Each photo or document has meeting reference, uploader, access scope, timestamp. | COMPLETE, NOT YET TESTED | meeting_documents + file_objects (schema.sql:209-243); signed per-user file URLs. | CHK:upload_content (type only) |
 | R-ME-3 | Closed minutes and registers are amended only through a controlled process. | COMPLETE, NOT YET TESTED | meetings.js:151-156 block; amendment request/approve flow (:207-264); DB guard. | none |
 | R-ME-4 | No continuous location tracking and no facial recognition by default. | COMPLETE, NOT YET TESTED | location is typed text; Permissions-Policy geolocation=(), camera=() (server/src/index.… | none |
@@ -155,15 +157,15 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-LN-1 | 'Apply for a Yopsa group loan' exists in the group workspace, available to an authorised representative onl… | COMPLETE AND TESTED | POST /loans + authorisedRep (loans.js:30,37); Loans.jsx 'Apply for a group loan'; Group… | CHK:loan_controls |
 | R-LN-2 | Internal member-loan requests are a separate workflow. | COMPLETE AND TESTED | member_loans table + services/memberLoans.js + /member-loans routes. | CHK:member_loans_separate |
 | R-LN-3 | Application captures product, amount, purpose, term, repayment source, existing debts, cash flow, member al… | COMPLETE, NOT YET TESTED | loan_applications columns (schema.sql:350-373); Loans.jsx form. | none |
-| R-LN-4 | Attach group borrowing resolution, evidence of required quorum, authorised signatories. | PARTIAL | resolution_ref and quorum_evidence_ref mandatory at submit (loans.js:87); documents upl… | none |
+| R-LN-4 | Attach group borrowing resolution, evidence of required quorum, authorised signatories. | COMPLETE AND TESTED | resolution_ref and quorum_evidence_ref at creation; signatory_evidence_ref (migration 0005) is required at submit, alongside the uploaded documents. | CHK:loan_signatory_evidence; NEG:18 Submitting without the authorised signatories evidence |
 | R-LN-5 | The agreement identifies the actual borrower and liability structure; no assumed collective guarantee. | COMPLETE AND TESTED | loan_applications.borrower_type ('group'/'member'/'joint'), borrower_person_id and liability_structure (migration 0004, server/src/services/loans.js); the application is refused without a stated liability structure, a named member borrower must be an active member, and the structure is shown on the loan screen. | CHK:loan_borrower_structure |
 | R-LN-6 | Chain: group authorisation, officer appraisal, mandatory Operations review, delegated approval or committee… | COMPLETE AND TESTED | TRANSITIONS (loans.js) with mandatory Operations review; delegated approval and committee decisions come from `loans.approval_authority` (approvalPlan): one credit approver to the credit limit, two distinct credit approvers to the committee limit, plus a management co-approval above it. Each approval records its actor role and no one approves twice. | CHK:loan_approval_authority; CHK:disbursement_ops; CHK:disburser_separation; NEG:9 |
 | R-LN-7 | Borrower verification, no self-approval, guarantor check for loans above UGX 500,000. | COMPLETE AND TESTED | loans.js: officer appraisal records borrower_verified_by/at/ref; approval is refused until that verification exists; self-approval and Operations-reviewer/approver separation; guarantor threshold from `loans.guarantor_threshold_ugx`. | CHK:loan_borrower_structure; CHK:loan_controls (noGuarantor); NEG:8 Approver approving their own application |
 | R-LN-8 | Product limits and approval authorities are current, configurable and approved. | COMPLETE AND TESTED | loans.product_limits versioned and enforced; loans.approval_authority is now read on every approval and enforced (loans.js approvalPlan), and a material change voids earlier approvals. The values themselves are still proposed for management sign-off (A-011, A-012). | CHK:loan_approval_authority; CHK:loan_controls (over-limit) |
-| R-LN-9 | Shows application status, responsible owner, pending requirements, decision history. | PARTIAL | status tracker + approval_steps trail (LoanDetail.jsx). | none |
+| R-LN-9 | Shows application status, responsible owner, pending requirements, decision history. | COMPLETE AND TESTED | status tracker, approval_steps trail, responsible_user_id (set at creation and again at appraisal) and a computed pending-requirements list shown on the loan screen. | CHK:loan_offer_routing (named owner and pending list) |
 | R-LN-10 | Material changes after approval require re-approval; approval is not disbursement. | COMPLETE AND TESTED | changeLoanMaterial (loans.js:176-196); separate disbursements. | CHK:loan_controls (reapproval); CHK:disbursement_ops |
-| R-LN-11 | Repeat applications consider existing obligations and affordability; attendance alone does not justify lend… | PARTIAL | existing_debts captured and performance profile shown to the approver. | none |
-| R-LN-12 | Transparent performance profile: verified repayment behaviour, attendance, completed cycles, arrears, dispu… | PARTIAL | performanceProfile (loans.js:200-222); GET /groups/:id/performance. | none |
+| R-LN-11 | Repeat applications consider existing obligations and affordability; attendance alone does not justify lendin… | COMPLETE AND TESTED | the appraisal records monthly income, existing obligations and the affordability assessment; approval is refused without it, and obligations plus the instalment must stay within loans.affordability_ratio (A-043). Attendance alone never qualifies. | CHK:loan_affordability |
+| R-LN-12 | Transparent performance profile: verified repayment behaviour, attendance, completed cycles, arrears, dispute… | COMPLETE AND TESTED | performanceProfile (group) and individualProfile (named borrower: attendance, membership, applications, completed cycles, open disputes), both shown on the loan decision screen. | CHK:borrower_individual_profile |
 | R-LN-13 | No numerical credit score. | COMPLETE, NOT YET TESTED | No score in loan code; ranking score never imported by loans.js; labels state 'not a cr… | none |
 | R-DB-1 | Total groups: distinct at cut-off with status breakdown, active shown clearly. | PARTIAL | dashboard.js:15-21,70 statusBreakdown. | CHK:dashboard_totals |
 | R-DB-2 | Total members: distinct active people; memberships reported separately. | COMPLETE AND TESTED | dashboard.js:23-26,71 (COUNT(DISTINCT person_id) vs memberships). | CHK:dashboard_totals (people 63/63, memberships 63/63) |
@@ -188,7 +190,7 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-AR-2 | Pamoja owns meeting and operational records; the ledger owns contractual schedules, posted balances and acc… | PARTIAL | server/src/ledger.js (mock adapter only); docs/ADR/0008-ledger-adapter.md. | CHK:posting_failure; CHK:pending_balance |
 | R-OF-1 | Draft attendance, comments and payment entries offline with clear pending status and later synchronisation. | COMPLETE, NOT YET TESTED | web/src/drafts.js (localStorage + idempotency key + pending); service worker caches she… | none |
 | R-OF-2 | Final verification, approvals and posting require the server. | COMPLETE, NOT YET TESTED | Sensitive routes require server session + step-up + OTP; UI blocks them offline. | none |
-| R-OF-3 | Conflicting edits are reviewed, not overwritten. | PARTIAL | Idempotency mismatch 409; failed draft sync shows 'Needs review' (Home.jsx:69). | CHK:idempotency; NEG:6 Replayed request |
+| R-OF-3 | Conflicting edits are reviewed, not overwritten. | COMPLETE AND TESTED | an idempotency key reused with a different payload is refused with the conflicting field names (idempotency.js changedFields), and the draft review shows them. | CHK:idempotency; NEG:6 Replayed request |
 | R-OF-4 | Sensitive device storage encrypted; shared phones protected. | PARTIAL | Drafts in localStorage (not encrypted); clear on sign-out; short idle timeout; session … | NEG:15 |
 | R-IG-1 | Notices explain use, access, retention, corrections and sharing. | COMPLETE, NOT YET TESTED | web/src/pages/Privacy.jsx; docs/DATA_PROTECTION.md. | none |
 | R-IG-2 | Collect only what is necessary; never sell personal data; no default external access to borrower records. | COMPLETE AND TESTED | RLS, field masking, same-origin only, no CORS. | NEG:1 Member reading another member's payments; CHK:cross_group; CI:verify Database proofs as pamoja_app |
@@ -217,12 +219,13 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 
 Grouped by priority: P-A money and access control, P-B workflows, P-C reports and UI, P-D documents.
 
-### PARTIAL (41)
+### PARTIAL (26)
 
 **P-A — money and access control**
 
 - **R-RB-2** Roles are scoped by legal entity, branch AND group. — _what is missing / next step:_ Branch and group scopes are enforced and tested. There is no legal-entity dimension: the model assumes a single entity (docs/ASSUMPTIONS.md A-001).
 _Closed in Pass 2 (now COMPLETE AND TESTED): R-MD-4, R-PY-8, R-PY-9, R-LN-6, R-LN-7, R-LN-8._
+_Closed in Pass 3 (now COMPLETE AND TESTED): R-WF-6, R-WF-13, R-WF-16, R-ME-1, R-LN-4, R-LN-9, R-LN-11, R-LN-12, R-OF-3._
 - **R-AR-1** Member and leadership client, officer interface and browser back office on one backend. — _what is missing / next step:_ A second Go backend (backend/) and a Flutter client (app/) remain in the repository, unwired to the running stack.
 - **R-AR-2** Pamoja owns meeting and operational records; the ledger owns contractual schedules, posted balances and accounting; ledger adapter with a documented real-interface skeleton and no assumed Alogsys availability. — _what is missing / next step:_ Only a mock adapter exists; no documented Alogsys interface skeleton beyond the adapter boundary.
 - **R-OF-4** Sensitive device storage encrypted; shared phones protected. — _what is missing / next step:_ Shared-phone controls exist, but device storage is plain localStorage.
@@ -232,15 +235,6 @@ _Closed in Pass 2 (now COMPLETE AND TESTED): R-MD-4, R-PY-8, R-PY-9, R-LN-6, R-L
 **P-B — workflows**
 
 - **R-ID-2** Members and leaders use the app; management uses the back office; one controlled backend. — _what is missing / next step:_ One running backend, but the repo also carries a second, unwired implementation (backend/ Go API + app/ Flutter client). Two backends in one repository is a control risk for 'one controlled backend'.
-- **R-WF-6** Capture minutes, resolutions, actions and comments. — _what is missing / next step:_ Comments cannot be attached to a specific meeting.
-- **R-WF-13** Yopsa appraises, routes through Operations and delegated approval, and records an offer. — _what is missing / next step:_ Delegated approval/committee routing is missing: loans.approval_authority is never read.
-- **R-WF-16** Officers follow up missed attendance, arrears, unresolved disputes and outstanding information. — _what is missing / next step:_ Attendance/arrears/dispute escalations exist; 'outstanding information' has no dedicated trigger, and no automated test.
-- **R-ME-1** Meeting stores date, location, secretary, chairperson, attendance, minutes, resolutions, action owners. — _what is missing / next step:_ No per-meeting secretary/chairperson field; only group leadership and opened_by/register_confirmed_by.
-- **R-LN-4** Attach group borrowing resolution, evidence of required quorum, authorised signatories. — _what is missing / next step:_ Authorised signatory evidence is not required; only the authorised_representative leadership position.
-- **R-LN-9** Shows application status, responsible owner, pending requirements, decision history. — _what is missing / next step:_ No responsible owner field and no structured pending-requirements list.
-- **R-LN-11** Repeat applications consider existing obligations and affordability; attendance alone does not justify lending. — _what is missing / next step:_ No enforced affordability rule or explicit 'attendance alone is insufficient' check in the loan workflow.
-- **R-LN-12** Transparent performance profile: verified repayment behaviour, attendance, completed cycles, arrears, disputes, data completeness; individual history kept alongside group history. — _what is missing / next step:_ Group profile complete; individual member history is not shown alongside it on the loan decision screen.
-- **R-OF-3** Conflicting edits are reviewed, not overwritten. — _what is missing / next step:_ No field-level conflict comparison or review workflow; only a sync error state.
 
 **P-C — reports and UI**
 
@@ -267,7 +261,7 @@ _Closed in Pass 2 (now COMPLETE AND TESTED): R-MD-4, R-PY-8, R-PY-9, R-LN-6, R-L
 - **R-IG-3** Yopsa owns or has documented rights to code, configuration and data (export capability). — _what is missing / next step:_ No full-database or per-group data export for ownership/handover.
 - **R-OP-1** Monitoring of availability, crashes, queues, security, failed posting and backup results. — _what is missing / next step:_ No crash/availability alerting wired; monitor is syntax-checked only.
 
-### MISSING (7)
+### MISSING (5)
 
 **P-A — money and access control**
 

@@ -54,8 +54,8 @@ jobs:
       API_BASE: http://localhost:8080/api
       # CI floors: a check or test may be added, but silently removing one must
       # fail the run.
-      MIN_SYSTEM_CHECKS: '39'
-      MIN_NEGATIVE_TESTS: '15'
+      MIN_SYSTEM_CHECKS: '45'
+      MIN_NEGATIVE_TESTS: '18'
       # A money/access regression blocks launch (R-LA-11): the named checks
       # must pass, not merely exist.
       LAUNCH_GATE: '1'

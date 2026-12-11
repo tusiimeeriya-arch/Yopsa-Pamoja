@@ -24,6 +24,50 @@ export function approvalPlan(authority, amount) {
   if (amount <= committeeMax) return ['credit_approver', 'credit_approver'];
   return ['credit_approver', 'credit_approver', 'management'];
 }
+/**
+ * R-LN-11: what the officer's appraisal must record before anyone can approve.
+ * Existing obligations plus the new instalment may not exceed the configured
+ * share of monthly income; a good attendance record alone never qualifies.
+ */
+export function affordabilityCheck(income, obligations, amount, termMonths, ratio) {
+  const monthlyIncome = Number(income);
+  const monthlyObligations = Number(obligations);
+  const instalment = Math.ceil(Number(amount) / Math.max(1, Number(termMonths)));
+  const capacity = Math.floor(monthlyIncome * Number(ratio));
+  const total = monthlyObligations + instalment;
+  return {
+    monthlyIncome, monthlyObligations, instalment, capacity, total,
+    affordable: monthlyIncome > 0 && total <= capacity,
+    detail: `income=${monthlyIncome} obligations=${monthlyObligations} instalment=${instalment} total=${total} capacity=${capacity}`,
+  };
+}
+
+/** R-LN-9: what still has to happen before this application can move on. */
+export function pendingRequirements(loan, approval) {
+  const pending = [];
+  if (loan.status === 'Draft') {
+    if (!loan.resolution_ref) pending.push({ key: 'resolution', label: 'Attach the group borrowing resolution' });
+    if (!loan.quorum_evidence_ref) pending.push({ key: 'quorum', label: 'Attach evidence of the required quorum' });
+    if (!loan.signatory_evidence_ref) pending.push({ key: 'signatories', label: 'Attach the authorised signatories evidence' });
+    pending.push({ key: 'submit', label: 'The group submits the application' });
+  } else if (loan.status === 'GroupAuthorised') {
+    pending.push({ key: 'appraisal', label: 'Officer appraisal, including borrower verification and affordability' });
+  } else if (loan.status === 'OfficerAppraisal') {
+    pending.push({ key: 'operations_review', label: 'Operations review' });
+  } else if (loan.status === 'OperationsReview') {
+    const remaining = Math.max(0, (approval?.required || 1) - (approval?.given || 0));
+    if (remaining) pending.push({ key: 'approvals', label: `${remaining} more approval${remaining === 1 ? '' : 's'} at this amount` });
+    if (!loan.affordability_assessed_at) pending.push({ key: 'affordability', label: 'Record the affordability assessment at appraisal' });
+  } else if (loan.status === 'Approved') {
+    pending.push({ key: 'offer', label: 'Issue the offer' });
+  } else if (loan.status === 'OfferIssued') {
+    pending.push({ key: 'accept', label: 'The group accepts the offer' });
+  } else if (loan.status === 'GroupAccepted') {
+    pending.push({ key: 'disburse', label: 'Finance records the disbursement' });
+  }
+  return pending;
+}
+
 const TRANSITIONS = {
   submit: 'GroupAuthorised',
   appraise: 'OfficerAppraisal',
@@ -80,14 +124,14 @@ export async function createLoanApplication(caller, input) {
     }, async () => {
       const loan = (await client.query(
         `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, existing_debts,
-           cash_flow, member_allocation, security, guarantees, authorised_person_id, resolution_ref, quorum_evidence_ref, created_by,
-           borrower_type, borrower_person_id, liability_structure)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+           cash_flow, member_allocation, security, guarantees, authorised_person_id, resolution_ref, quorum_evidence_ref, signatory_evidence_ref, created_by,
+           borrower_type, borrower_person_id, liability_structure, responsible_user_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
         [group.id, product, value, purpose, term, repaymentSource, Number(input.existingDebts || 0),
           str(input.cashFlow, 'Cash flow', { optional: true, max: 1000 }), str(input.memberAllocation, 'Member allocation', { optional: true, max: 1000 }),
           str(input.security, 'Security', { optional: true, max: 1000 }), str(input.guarantees, 'Guarantees', { optional: true, max: 1000 }),
-          rep.person_id, input.resolutionRef || null, input.quorumEvidenceRef || null, caller.user.id,
-          borrowerType, borrowerPersonId, liabilityStructure],
+          rep.person_id, input.resolutionRef || null, input.quorumEvidenceRef || null, str(input.signatoryEvidenceRef, 'Signatory evidence', { optional: true, max: 200 }), caller.user.id,
+          borrowerType, borrowerPersonId, liabilityStructure, caller.user.id],
       )).rows[0];
       if (input.guarantors?.length) {
         for (const g of input.guarantors) {
@@ -112,16 +156,33 @@ export async function transitionLoan(caller, loanId, input) {
     const opsStep = await client.query("SELECT 1 FROM approval_steps WHERE loan_id=$1 AND step='operations_review' AND decision='reviewed'", [loan.id]);
     let approval = null;
     let borrowerVerificationRef = null;
+    let affordability = null;
 
     if (action === 'submit') {
       await authorisedRep(caller, group.id, client);
       guard(loan.status === 'Draft', 'Only a draft application can be submitted.');
       if (!loan.resolution_ref || !loan.quorum_evidence_ref) throw badRequest('A borrowing resolution and quorum evidence are required before submission.');
+      // R-LN-4: the authorised signatories' evidence is attached too.
+      if (!loan.signatory_evidence_ref) throw badRequest('Evidence of the authorised signatories is required before submission.');
     } else if (action === 'appraise') {
       requireRole(caller, ['field_officer'], { groupId: group.id, branchId: group.branch_id });
       guard(loan.status === 'GroupAuthorised', 'Only a group-authorised application can be appraised.');
       // R-LN-7: the appraisal records that the officer verified the borrower.
       borrowerVerificationRef = str(input.borrowerVerificationRef, 'Borrower verification reference', { min: 3, max: 200 });
+      // R-LN-11: the appraisal records the affordability assessment. A good
+      // attendance record alone never makes a loan affordable.
+      const income = intValue(input.monthlyIncome, 'Monthly income', { min: 1, max: 1000000000 });
+      const obligations = intValue(input.monthlyObligations ?? 0, 'Monthly obligations', { min: 0, max: 1000000000 });
+      const ratio = Number(await policy('loans.affordability_ratio'));
+      const check = affordabilityCheck(income, obligations, loan.amount, loan.term_months, ratio);
+      if (!check.affordable) {
+        throw badRequest(`The application is not affordable: existing obligations plus the monthly instalment (UGX ${check.total.toLocaleString()}) exceed ${Math.round(ratio * 100)}% of assessed monthly income (UGX ${check.capacity.toLocaleString()}). Attendance alone does not justify lending.`);
+      }
+      affordability = {
+        monthly_income: income,
+        monthly_obligations: obligations,
+        affordability_note: str(input.affordabilityNote, 'Affordability note', { optional: true, max: 500 }),
+      };
     } else if (action === 'operations_review') {
       requireRole(caller, ['credit_approver'], { groupId: group.id, branchId: group.branch_id });
       if (loan.created_by === caller.user.id) throw forbidden('You cannot review an application you created.');
@@ -143,6 +204,8 @@ export async function transitionLoan(caller, loanId, input) {
       } else {
         // R-LN-7: no approval without a recorded borrower verification.
         if (!loan.borrower_verified_at) throw forbidden('The borrower must be verified at appraisal before this application can be approved.');
+        // R-LN-11: no approval without a recorded affordability assessment.
+        if (!loan.affordability_assessed_at) throw forbidden('Record the affordability assessment at appraisal before this application can be approved.');
         const prior = (await client.query("SELECT actor_user_id, actor_role FROM approval_steps WHERE loan_id=$1 AND step='approve' AND decision='recorded'", [loan.id])).rows;
         if (prior.some((p) => p.actor_user_id === caller.user.id)) throw forbidden('You have already recorded an approval for this application.');
         const granted = {};
@@ -180,6 +243,11 @@ export async function transitionLoan(caller, loanId, input) {
       updates.borrower_verified_by = caller.user.id;
       updates.borrower_verified_at_sql = 'now()';
       updates.borrower_verification_ref = borrowerVerificationRef;
+      Object.assign(updates, affordability);
+      updates.affordability_assessed_by = caller.user.id;
+      updates.affordability_assessed_at_sql = 'now()';
+      // R-LN-9: the appraising officer becomes the application's owner.
+      updates.responsible_user_id = caller.user.id;
     }
     if (action === 'offer') updates.offered_at_sql = 'now()';
     if (action === 'accept') updates.accepted_at_sql = 'now()';
@@ -261,6 +329,32 @@ export async function changeLoanMaterial(caller, loanId, input) {
     await writeAudit(client, caller, { action: 'loan.material_change', entity: 'LoanApplication', entityId: loan.id, before: { amount: loan.amount, term: loan.term_months, purpose: loan.purpose, status: loan.status }, after: { ...changes, status: material ? 'OperationsReview' : loan.status }, reason: input.reason || 'Material change', scopeType: 'Group', scopeId: group.id });
     return { status: material ? 'OperationsReview' : loan.status, requiresReapproval: material };
   });
+}
+
+/**
+ * R-LN-12: the named borrower's own history, kept alongside the group's.
+ * It is shown next to the group profile on the loan decision screen.
+ */
+export async function individualProfile(personId, groupId, client = { query: q }) {
+  const person = (await client.query('SELECT id, full_name FROM persons WHERE id=$1', [personId])).rows[0];
+  if (!person) return null;
+  const attendance = await (await import('./attendance.js')).attendanceSummary(groupId, { client });
+  const mine = attendance.people.find((p) => p.personId === personId);
+  const disputes = (await client.query("SELECT COUNT(*)::int AS n FROM disputes WHERE person_id=$1 AND group_id=$2 AND status='open'", [personId, groupId])).rows[0].n;
+  const loans = (await client.query(
+    `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE l.status='Disbursed')::int AS disbursed
+     FROM loan_applications l WHERE l.group_id=$1 AND l.borrower_person_id=$2`, [groupId, personId],
+  )).rows[0];
+  const membership = await membershipAt(personId, groupId, today(), client);
+  return {
+    person: { id: person.id, name: person.full_name },
+    attendance: mine ? { percent: mine.percent, display: mine.display } : { percent: null, display: 'Not applicable' },
+    openDisputes: disputes,
+    applications: loans.total,
+    completedCycles: loans.disbursed,
+    activeMembership: Boolean(membership),
+    note: 'Individual history, shown alongside the group profile. Not a numeric credit score.',
+  };
 }
 
 export async function performanceProfile(groupId, client = { query: q }) {

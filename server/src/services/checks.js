@@ -12,13 +12,14 @@ import {
   recordPaymentEntry, verifySubmission, allocateReceipt, recordReceipt, recordProviderEvent, postToLedger, submitGroup,
   requestCorrection, approveCorrection,
 } from './payments.js';
-import { recordDisbursement, createLoanApplication, changeLoanMaterial, transitionLoan } from './loans.js';
+import { recordDisbursement, createLoanApplication, changeLoanMaterial, transitionLoan, individualProfile, pendingRequirements, performanceProfile } from './loans.js';
 import { handOverCash, receiveCash, confirmDeposit } from './cash.js';
 import { createMemberLoan } from './memberLoans.js';
 import { decodeBase64 } from '../files.js';
 import { LedgerAdapter } from '../ledger.js';
 import { dashboardData } from './dashboard.js';
 import { computeRanking } from './ranking.js';
+import { runEscalations } from './escalation.js';
 
 const pass = (id, name, detail) => ({ id, name, status: 'PASS', detail });
 const fail = (id, name, detail) => ({ id, name, status: 'FAIL', detail });
@@ -33,7 +34,7 @@ function callerFor(user, role, scopeType, scopeId) {
 
 async function expectReject(fn, label) {
   try { await fn(); return { rejected: false, detail: `${label} was NOT rejected.` }; }
-  catch (err) { return { rejected: true, detail: `${label} rejected: ${err.code || err.message}` }; }
+  catch (err) { return { rejected: true, detail: `${label} rejected: ${err.code || err.message}`, code: err.code, details: err.details }; }
 }
 
 export async function runSystemChecks(actor) {
@@ -88,6 +89,22 @@ export async function runSystemChecks(actor) {
     const personA = await mkPerson('Self-test Member A', addDays(today(), -120));
     const personB = await mkPerson('Self-test Member B', addDays(today(), -55));
     const personC = await mkPerson('Self-test Member C', today());
+
+    // The loan checks create the chairperson leadership; the workflow checks
+    // reuse it as the group's authorised representative.
+    const chairpersonCaller = async () => {
+      const p = (await q(
+        `SELECT p.id FROM persons p JOIN leaderships l ON l.person_id=p.id
+         WHERE l.group_id=$1 AND p.linked_user_id=$2 AND l.position='chairperson'
+           AND l.effective_from<=current_date AND (l.effective_to IS NULL OR l.effective_to>=current_date)
+         ORDER BY l.effective_from DESC LIMIT 1`, [group.id, chair.id],
+      )).rows[0];
+      if (!p) throw new Error('chairperson leadership fixture is missing');
+      return callerFor(chair, 'chairperson', 'Group', group.id);
+    };
+    // Set by the affordability check and carried on by the offer-routing check,
+    // so one application proves the whole appraisal-to-offer path.
+    let affordabilityLoanId = null;
 
     const meetingIds = [];
     for (let i = 0; i < 8; i += 1) {
@@ -171,7 +188,12 @@ export async function runSystemChecks(actor) {
     if (e1.entry?.id) ids.entries.push(e1.entry.id);
     const same = e1.entry?.id && e1.entry.id === e2.entry?.id && JSON.stringify(e1) === JSON.stringify(e2);
     const diff = await expectReject(() => recordPaymentEntry(tcaller, { groupId: group.id, memberPersonId: personA.id, category: 'savings', amount: 21000, collectionDate: today(), idempotencyKey: key }), 'Same key with a different payload');
-    results.push(same && diff.rejected ? pass('idempotency', 'Idempotency: repeat returns the identical response, changed payload rejected', 'One entry, byte-identical replay, mismatch rejected') : fail('idempotency', 'Idempotency', `same=${same} diffRejected=${diff.rejected}`));
+    // R-OF-3: the refusal names the field that conflicts, so it can be shown
+    // for review instead of the edit being silently overwritten.
+    const conflictFields = diff.details?.fields || [];
+    results.push(same && diff.rejected && conflictFields.includes('amount')
+      ? pass('idempotency', 'Idempotency: repeat returns the identical response, changed payload rejected with the conflicting field', `One entry, byte-identical replay, mismatch fields=${conflictFields.join(',')}`)
+      : fail('idempotency', 'Idempotency', `same=${same} diffRejected=${diff.rejected} fields=${conflictFields.join(',')}`));
 
     // Cross-group / cross-branch
     const branchBCaller = callerFor(officer, 'field_officer', 'Branch', branchB.id);
@@ -566,9 +588,10 @@ export async function runSystemChecks(actor) {
       }), 'A loan above the configured product limit');
       const threshold = Number(await policy('loans.guarantor_threshold_ugx'));
       const bigLoan = (await q(
-        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by, authorised_person_id)
-         VALUES ($1,'group_loan',$2,'Self-test guarantor','6','Sales','OperationsReview',$3,$4) RETURNING *`,
-        [group.id, threshold + 100000, officer.id, chairPerson.id],
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by, authorised_person_id,
+           borrower_verified_by, borrower_verified_at, affordability_assessed_by, affordability_assessed_at, monthly_income, monthly_obligations)
+         VALUES ($1,'group_loan',$2,'Self-test guarantor','6','Sales','OperationsReview',$3,$4,$5,now(),$5,now(),9000000,0) RETURNING *`,
+        [group.id, threshold + 100000, officer.id, chairPerson.id, verifier.id],
       )).rows[0];
       ids.loans.push(bigLoan.id);
       await q("INSERT INTO approval_steps (loan_id, step, actor_user_id, decision) VALUES ($1,'operations_review',$2,'reviewed')", [bigLoan.id, verifier.id]);
@@ -596,8 +619,9 @@ export async function runSystemChecks(actor) {
       const mkLoan = async (amount) => {
         const l = (await q(
           `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by,
-             authorised_person_id, borrower_type, liability_structure, borrower_verified_by, borrower_verified_at, borrower_verification_ref)
-           VALUES ($1,'group_loan',$2,'Self-test authority','6','Sales','OperationsReview',$3,$4,'group','Group joint liability',$5,now(),'SELFTEST-VERIFY') RETURNING *`,
+             authorised_person_id, borrower_type, liability_structure, borrower_verified_by, borrower_verified_at, borrower_verification_ref,
+             affordability_assessed_by, affordability_assessed_at, monthly_income, monthly_obligations)
+           VALUES ($1,'group_loan',$2,'Self-test authority','6','Sales','OperationsReview',$3,$4,'group','Group joint liability',$5,now(),'SELFTEST-VERIFY',$5,now(),50000000,0) RETURNING *`,
           [group.id, amount, officer.id, personA.id, verifier.id],
         )).rows[0];
         ids.loans.push(l.id);
@@ -655,9 +679,9 @@ export async function runSystemChecks(actor) {
       if (ok.loan?.id) ids.loans.push(ok.loan.id);
       const unverified = (await q(
         `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by,
-           authorised_person_id, borrower_type, liability_structure)
-         VALUES ($1,'group_loan',400000,'Self-test unverified','6','Sales','OperationsReview',$2,$3,'group','Group joint liability') RETURNING *`,
-        [group.id, officer.id, personA.id],
+           authorised_person_id, borrower_type, liability_structure, affordability_assessed_by, affordability_assessed_at, monthly_income, monthly_obligations)
+         VALUES ($1,'group_loan',400000,'Self-test unverified','6','Sales','OperationsReview',$2,$3,'group','Group joint liability',$4,now(),5000000,0) RETURNING *`,
+        [group.id, officer.id, personA.id, verifier.id],
       )).rows[0];
       ids.loans.push(unverified.id);
       await q("INSERT INTO approval_steps (loan_id, step, actor_user_id, decision) VALUES ($1,'operations_review',$2,'reviewed')", [unverified.id, verifier.id]);
@@ -667,6 +691,152 @@ export async function runSystemChecks(actor) {
         && ok.loan?.borrower_verified_at === null && noVerification.rejected
         ? pass('loan_borrower_structure', 'Borrower and liability structure are recorded and verified before approval', detail)
         : fail('loan_borrower_structure', 'Borrower and liability structure are recorded and verified before approval', detail);
+    }));
+
+    // R-LN-4: the authorised signatories' evidence is attached and required at
+    // submission, alongside the borrowing resolution and quorum evidence.
+    results.push(await safe('loan_signatory_evidence', 'A submission needs the authorised signatories evidence', async () => {
+      const chairCaller = await chairpersonCaller();
+      const created = await createLoanApplication(chairCaller, {
+        groupId: group.id, amount: 250000, termMonths: 6, purpose: 'Self-test signatory evidence', repaymentSource: 'Sales',
+        liabilityStructure: 'The group is liable', resolutionRef: crypto.randomUUID(), quorumEvidenceRef: crypto.randomUUID(),
+        idempotencyKey: TAG + '-signatory',
+      });
+      ids.loans.push(created.loan.id);
+      const blocked = await expectReject(() => transitionLoan(chairCaller, created.loan.id, { action: 'submit' }), 'Submitting without the authorised signatories evidence');
+      await q('UPDATE loan_applications SET signatory_evidence_ref=$2 WHERE id=$1', [created.loan.id, 'SIGNATORY-REGISTER-' + TAG]);
+      const submitted = await transitionLoan(chairCaller, created.loan.id, { action: 'submit' });
+      const detail = `blocked=${blocked.rejected} afterEvidence=${submitted.loan?.status}`;
+      return blocked.rejected && submitted.loan?.status === 'GroupAuthorised'
+        ? pass('loan_signatory_evidence', 'A submission needs the authorised signatories evidence', detail)
+        : fail('loan_signatory_evidence', 'A submission needs the authorised signatories evidence', detail);
+    }));
+
+    // R-LN-11: the appraisal records an affordability assessment. An income the
+    // instalment cannot be serviced from is refused, and a perfectly attended
+    // group still cannot be approved without an assessment on record.
+    results.push(await safe('loan_affordability', 'Affordability is assessed at appraisal; attendance alone never qualifies', async () => {
+      const chairCaller = await chairpersonCaller();
+      const officerCaller = callerFor(officer, 'field_officer', 'Branch', branchA.id);
+      const created = await createLoanApplication(chairCaller, {
+        groupId: group.id, amount: 1200000, termMonths: 6, purpose: 'Self-test affordability', repaymentSource: 'Sales',
+        liabilityStructure: 'The group is liable', resolutionRef: crypto.randomUUID(), quorumEvidenceRef: crypto.randomUUID(),
+        signatoryEvidenceRef: 'SIGNATORY-' + TAG, idempotencyKey: TAG + '-afford',
+      });
+      const id = created.loan.id;
+      ids.loans.push(id);
+      await transitionLoan(chairCaller, id, { action: 'submit' });
+      const tooLow = await expectReject(() => transitionLoan(officerCaller, id, {
+        action: 'appraise', borrowerVerificationRef: 'VERIFY-' + TAG, monthlyIncome: 100000, monthlyObligations: 50000,
+      }), 'Appraising an application the assessed income cannot support');
+      const ok = await transitionLoan(officerCaller, id, {
+        action: 'appraise', borrowerVerificationRef: 'VERIFY-' + TAG, monthlyIncome: 900000, monthlyObligations: 100000,
+        affordabilityNote: 'Checked against the group sales records',
+      });
+      const stored = (await q('SELECT monthly_income, monthly_obligations, affordability_assessed_at, responsible_user_id FROM loan_applications WHERE id=$1', [id])).rows[0];
+      affordabilityLoanId = id;
+      const attendanceOnly = (await q(
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by,
+           authorised_person_id, borrower_verified_by, borrower_verified_at)
+         VALUES ($1,'group_loan',300000,'Self-test attendance alone','6','Sales','OperationsReview',$2,$3,$4,now()) RETURNING *`,
+        [group.id, officer.id, personA.id, verifier.id],
+      )).rows[0];
+      ids.loans.push(attendanceOnly.id);
+      await q("INSERT INTO approval_steps (loan_id, step, actor_user_id, decision) VALUES ($1,'operations_review',$2,'reviewed')", [attendanceOnly.id, verifier.id]);
+      const blocked = await expectReject(() => transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), attendanceOnly.id, { action: 'approve' }), 'Approving without an affordability assessment');
+      const detail = `tooLow=${tooLow.rejected} appraised=${ok.loan?.status} income=${stored.monthly_income} obligations=${stored.monthly_obligations} assessed=${Boolean(stored.affordability_assessed_at)} owner=${stored.responsible_user_id === officer.id} attendanceOnlyBlocked=${blocked.rejected}`;
+      return tooLow.rejected && ok.loan?.status === 'OfficerAppraisal' && Number(stored.monthly_income) === 900000
+        && Boolean(stored.affordability_assessed_at) && stored.responsible_user_id === officer.id && blocked.rejected
+        ? pass('loan_affordability', 'Affordability is assessed at appraisal; attendance alone never qualifies', detail)
+        : fail('loan_affordability', 'Affordability is assessed at appraisal; attendance alone never qualifies', detail);
+    }));
+
+    // R-WF-13 / R-LN-9: appraisal routes through Operations and the delegated
+    // approval authority, records an offer, and the application always has a
+    // named owner and a list of what is still pending.
+    results.push(await safe('loan_offer_routing', 'Appraisal routes through Operations and delegated approval and records an offer', async () => {
+      if (!affordabilityLoanId) throw new Error('no appraised application from the affordability check');
+      const id = affordabilityLoanId;
+      const opsApprover = await mkUser('opsapprover');
+      await q('INSERT INTO guarantors (loan_id, person_id, amount) VALUES ($1,$2,$3)', [id, personA.id, 1200000]);
+      const pendingBefore = pendingRequirements((await q('SELECT * FROM loan_applications WHERE id=$1', [id])).rows[0], { required: 1, given: 0 });
+      const ops = await transitionLoan(callerFor(opsApprover, 'credit_approver', 'Org', 'org'), id, { action: 'operations_review' });
+      const approved = await transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), id, { action: 'approve' });
+      const offered = await transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), id, { action: 'offer' });
+      const stored = (await q('SELECT status, offered_at, responsible_user_id FROM loan_applications WHERE id=$1', [id])).rows[0];
+      const detail = `ops=${ops.loan?.status} approved=${approved.loan?.status}/${approved.approval?.given}of${approved.approval?.required} offered=${offered.loan?.status} offeredAt=${Boolean(stored.offered_at)} pendingBefore=${pendingBefore.map((p) => p.key).join('+')} owner=${stored.responsible_user_id === officer.id}`;
+      return ops.loan?.status === 'OperationsReview' && approved.loan?.status === 'Approved'
+        && stored.status === 'OfferIssued' && Boolean(stored.offered_at)
+        && pendingBefore.some((p) => p.key === 'operations_review') && stored.responsible_user_id === officer.id
+        ? pass('loan_offer_routing', 'Appraisal routes through Operations and delegated approval and records an offer', detail)
+        : fail('loan_offer_routing', 'Appraisal routes through Operations and delegated approval and records an offer', detail);
+    }));
+
+    // R-LN-12: the named borrower's own history sits beside the group profile.
+    results.push(await safe('borrower_individual_profile', "The named borrower's own history is kept alongside the group profile", async () => {
+      const person = await individualProfile(personA.id, group.id);
+      const groupProfile = await performanceProfile(group.id);
+      const detail = `person=${person?.person?.name} attendance=${person?.attendance?.display} groupAttendance=${groupProfile.attendance.display} disputes=${person?.openDisputes} activeMembership=${person?.activeMembership}`;
+      return person && person.person.id === personA.id && person.attendance.percent === 75
+        && typeof person.openDisputes === 'number' && person.activeMembership === true
+        ? pass('borrower_individual_profile', "The named borrower's own history is kept alongside the group profile", detail)
+        : fail('borrower_individual_profile', "The named borrower's own history is kept alongside the group profile", detail);
+    }));
+
+    // R-ME-1 / R-WF-6: the meeting stores its own secretary and chairperson,
+    // and a comment belongs to that meeting, not only to the group.
+    results.push(await safe('meeting_officers_and_comments', 'A meeting records its secretary and chairperson and holds its own comments', async () => {
+      const m = (await q(
+        `INSERT INTO meetings (group_id, title, scheduled_for, status, created_by, secretary_person_id, chairperson_person_id)
+         VALUES ($1,$2,$3,'closed',$4,$5,$6) RETURNING *`,
+        [group.id, 'Self-test meeting officers ' + TAG, `${today()}T09:00:00Z`, officer.id, personB.id, personA.id],
+      )).rows[0];
+      ids.meetings.push(m.id);
+      await q('INSERT INTO comments (group_id, meeting_id, body, author_user_id) VALUES ($1,$2,$3,$4)', [group.id, m.id, 'Self-test meeting comment', officer.id]);
+      const attached = (await q('SELECT count(*)::int AS n FROM comments WHERE meeting_id=$1', [m.id])).rows[0].n;
+      const names = (await q(
+        'SELECT (SELECT full_name FROM persons WHERE id=$1) AS secretary, (SELECT full_name FROM persons WHERE id=$2) AS chairperson',
+        [m.secretary_person_id, m.chairperson_person_id],
+      )).rows[0];
+      const detail = `secretary=${names.secretary} chairperson=${names.chairperson} meetingComments=${attached}`;
+      return m.secretary_person_id === personB.id && m.chairperson_person_id === personA.id && attached === 1 && Boolean(names.secretary && names.chairperson)
+        ? pass('meeting_officers_and_comments', 'A meeting records its secretary and chairperson and holds its own comments', detail)
+        : fail('meeting_officers_and_comments', 'A meeting records its secretary and chairperson and holds its own comments', detail);
+    }));
+
+    // R-WF-16: the escalation sweep follows up outstanding information too,
+    // with an owner and a deadline, and a second run creates no duplicate.
+    results.push(await safe('escalation_followups', 'Follow-ups for missed attendance, arrears, disputes and outstanding information have an owner, a deadline and no duplicates', async () => {
+      const secretaryPerson = (await q(
+        'INSERT INTO persons (full_name, linked_user_id, consent_recorded, consent_at, created_by, is_demo) VALUES ($1,$2,true,now(),$3,true) RETURNING *',
+        ['Self-test Escalation Secretary ' + TAG, other.id, actorId],
+      )).rows[0];
+      ids.persons.push(secretaryPerson.id);
+      ids.memberships.push((await q(
+        "INSERT INTO memberships (person_id, group_id, join_date, status, created_by, is_demo) VALUES ($1,$2,$3,'active',$4,true) RETURNING id",
+        [secretaryPerson.id, group.id, addDays(today(), -100), officer.id],
+      )).rows[0].id);
+      await q(
+        "INSERT INTO leaderships (group_id, person_id, position, authority_scope, effective_from, created_by, is_demo) VALUES ($1,$2,'secretary','group',$3,$4,true)",
+        [group.id, secretaryPerson.id, addDays(today(), -100), officer.id],
+      );
+      const incomplete = (await q(
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by, authorised_person_id)
+         VALUES ($1,'group_loan',200000,'Self-test outstanding information','6','Sales','Draft',$2,$3) RETURNING *`,
+        [group.id, officer.id, personA.id],
+      )).rows[0];
+      ids.loans.push(incomplete.id);
+      const out = await tx(async (client) => {
+        const first = await runEscalations(client);
+        const second = await runEscalations(client);
+        const task = (await client.query("SELECT owner_user_id, deadline FROM tasks WHERE linked_entity='LoanApplication' AND linked_id=$1", [incomplete.id])).rows[0];
+        throw Object.assign(new Error('rollback self-test'), { out: { first, second, task } });
+      }).catch((err) => err.out);
+      const detail = `outstanding=${out?.first?.outstandingInfo} repeat=${out?.second?.outstandingInfo} owner=${out?.task?.owner_user_id === other.id} deadline=${Boolean(out?.task?.deadline)} missedMeetings=${out?.first?.missedMeetings} arrears=${out?.first?.arrears} disputes=${out?.first?.disputes}`;
+      return out?.first?.outstandingInfo >= 1 && out?.second?.outstandingInfo === 0
+        && out?.task?.owner_user_id === other.id && Boolean(out?.task?.deadline)
+        ? pass('escalation_followups', 'Follow-ups for missed attendance, arrears, disputes and outstanding information have an owner, a deadline and no duplicates', detail)
+        : fail('escalation_followups', 'Follow-ups for missed attendance, arrears, disputes and outstanding information have an owner, a deadline and no duplicates', detail);
     }));
 
     // R-PY-8: a screenshot alone never confirms a receipt, so it cannot settle
@@ -768,6 +938,7 @@ export async function runSystemChecks(actor) {
         await q('DELETE FROM action_items WHERE group_id=$1', [g]);
         await q('DELETE FROM meeting_documents WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
         await q('DELETE FROM meeting_amendments WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
+        await q('DELETE FROM comments WHERE group_id=$1', [g]);
         await q('DELETE FROM meetings WHERE group_id=$1', [g]);
         await q('DELETE FROM approval_steps WHERE loan_id IN (SELECT id FROM loan_applications WHERE group_id=$1)', [g]);
         await q('DELETE FROM guarantors WHERE loan_id IN (SELECT id FROM loan_applications WHERE group_id=$1)', [g]);
