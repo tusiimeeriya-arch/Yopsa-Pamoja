@@ -9,16 +9,17 @@ import { addDays, today } from '../util.js';
 import { attendanceSummary } from './attendance.js';
 import { membershipAt } from './common.js';
 import {
-  recordPaymentEntry, verifySubmission, allocateReceipt, recordReceipt, postToLedger, submitGroup,
-  requestCorrection, approveCorrection,
+  recordPaymentEntry, verifySubmission, allocateReceipt, recordReceipt, recordProviderEvent, postToLedger, submitGroup,
+  requestCorrection, approveCorrection, memberPaymentView,
 } from './payments.js';
-import { recordDisbursement, createLoanApplication, changeLoanMaterial, transitionLoan } from './loans.js';
+import { recordDisbursement, createLoanApplication, changeLoanMaterial, transitionLoan, individualProfile, pendingRequirements, performanceProfile } from './loans.js';
 import { handOverCash, receiveCash, confirmDeposit } from './cash.js';
 import { createMemberLoan } from './memberLoans.js';
 import { decodeBase64 } from '../files.js';
 import { LedgerAdapter } from '../ledger.js';
-import { dashboardData } from './dashboard.js';
+import { dashboardData, drilldown } from './dashboard.js';
 import { computeRanking } from './ranking.js';
+import { runEscalations } from './escalation.js';
 
 const pass = (id, name, detail) => ({ id, name, status: 'PASS', detail });
 const fail = (id, name, detail) => ({ id, name, status: 'FAIL', detail });
@@ -33,7 +34,7 @@ function callerFor(user, role, scopeType, scopeId) {
 
 async function expectReject(fn, label) {
   try { await fn(); return { rejected: false, detail: `${label} was NOT rejected.` }; }
-  catch (err) { return { rejected: true, detail: `${label} rejected: ${err.code || err.message}` }; }
+  catch (err) { return { rejected: true, detail: `${label} rejected: ${err.code || err.message}`, code: err.code, details: err.details }; }
 }
 
 export async function runSystemChecks(actor) {
@@ -88,6 +89,22 @@ export async function runSystemChecks(actor) {
     const personA = await mkPerson('Self-test Member A', addDays(today(), -120));
     const personB = await mkPerson('Self-test Member B', addDays(today(), -55));
     const personC = await mkPerson('Self-test Member C', today());
+
+    // The loan checks create the chairperson leadership; the workflow checks
+    // reuse it as the group's authorised representative.
+    const chairpersonCaller = async () => {
+      const p = (await q(
+        `SELECT p.id FROM persons p JOIN leaderships l ON l.person_id=p.id
+         WHERE l.group_id=$1 AND p.linked_user_id=$2 AND l.position='chairperson'
+           AND l.effective_from<=current_date AND (l.effective_to IS NULL OR l.effective_to>=current_date)
+         ORDER BY l.effective_from DESC LIMIT 1`, [group.id, chair.id],
+      )).rows[0];
+      if (!p) throw new Error('chairperson leadership fixture is missing');
+      return callerFor(chair, 'chairperson', 'Group', group.id);
+    };
+    // Set by the affordability check and carried on by the offer-routing check,
+    // so one application proves the whole appraisal-to-offer path.
+    let affordabilityLoanId = null;
 
     const meetingIds = [];
     for (let i = 0; i < 8; i += 1) {
@@ -171,7 +188,12 @@ export async function runSystemChecks(actor) {
     if (e1.entry?.id) ids.entries.push(e1.entry.id);
     const same = e1.entry?.id && e1.entry.id === e2.entry?.id && JSON.stringify(e1) === JSON.stringify(e2);
     const diff = await expectReject(() => recordPaymentEntry(tcaller, { groupId: group.id, memberPersonId: personA.id, category: 'savings', amount: 21000, collectionDate: today(), idempotencyKey: key }), 'Same key with a different payload');
-    results.push(same && diff.rejected ? pass('idempotency', 'Idempotency: repeat returns the identical response, changed payload rejected', 'One entry, byte-identical replay, mismatch rejected') : fail('idempotency', 'Idempotency', `same=${same} diffRejected=${diff.rejected}`));
+    // R-OF-3: the refusal names the field that conflicts, so it can be shown
+    // for review instead of the edit being silently overwritten.
+    const conflictFields = diff.details?.fields || [];
+    results.push(same && diff.rejected && conflictFields.includes('amount')
+      ? pass('idempotency', 'Idempotency: repeat returns the identical response, changed payload rejected with the conflicting field', `One entry, byte-identical replay, mismatch fields=${conflictFields.join(',')}`)
+      : fail('idempotency', 'Idempotency', `same=${same} diffRejected=${diff.rejected} fields=${conflictFields.join(',')}`));
 
     // Cross-group / cross-branch
     const branchBCaller = callerFor(officer, 'field_officer', 'Branch', branchB.id);
@@ -566,9 +588,10 @@ export async function runSystemChecks(actor) {
       }), 'A loan above the configured product limit');
       const threshold = Number(await policy('loans.guarantor_threshold_ugx'));
       const bigLoan = (await q(
-        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by, authorised_person_id)
-         VALUES ($1,'group_loan',$2,'Self-test guarantor','6','Sales','OperationsReview',$3,$4) RETURNING *`,
-        [group.id, threshold + 100000, officer.id, chairPerson.id],
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by, authorised_person_id,
+           borrower_verified_by, borrower_verified_at, affordability_assessed_by, affordability_assessed_at, monthly_income, monthly_obligations)
+         VALUES ($1,'group_loan',$2,'Self-test guarantor','6','Sales','OperationsReview',$3,$4,$5,now(),$5,now(),9000000,0) RETURNING *`,
+        [group.id, threshold + 100000, officer.id, chairPerson.id, verifier.id],
       )).rows[0];
       ids.loans.push(bigLoan.id);
       await q("INSERT INTO approval_steps (loan_id, step, actor_user_id, decision) VALUES ($1,'operations_review',$2,'reviewed')", [bigLoan.id, verifier.id]);
@@ -584,6 +607,278 @@ export async function runSystemChecks(actor) {
       return noAuthority.rejected && overLimit.rejected && noGuarantor.rejected && changed.status === 'OperationsReview' && changed.requiresReapproval === true
         ? pass('loan_controls', 'Loan limits, guarantor threshold, authorised representative and re-approval', detail)
         : fail('loan_controls', 'Loan limits, guarantor threshold, authorised representative and re-approval', detail);
+    }));
+
+    // R-LN-6 / R-LN-8: the configured approval authority decides how many
+    // approvers an amount needs. One credit approver cannot settle a committee
+    // loan, and nobody approves the same application twice.
+    results.push(await safe('loan_approval_authority', 'Approval authority: committee tiers are enforced by amount', async () => {
+      const authority = await policy('loans.approval_authority');
+      const committeeAmount = Number(authority.credit_approver_max) + 1000000;
+      const approver2 = await mkUser('approver2');
+      const mkLoan = async (amount) => {
+        const l = (await q(
+          `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by,
+             authorised_person_id, borrower_type, liability_structure, borrower_verified_by, borrower_verified_at, borrower_verification_ref,
+             affordability_assessed_by, affordability_assessed_at, monthly_income, monthly_obligations)
+           VALUES ($1,'group_loan',$2,'Self-test authority','6','Sales','OperationsReview',$3,$4,'group','Group joint liability',$5,now(),'SELFTEST-VERIFY',$5,now(),50000000,0) RETURNING *`,
+          [group.id, amount, officer.id, personA.id, verifier.id],
+        )).rows[0];
+        ids.loans.push(l.id);
+        await q("INSERT INTO approval_steps (loan_id, step, actor_user_id, decision) VALUES ($1,'operations_review',$2,'reviewed')", [l.id, verifier.id]);
+        await q('INSERT INTO guarantors (loan_id, person_id, amount) VALUES ($1,$2,$3)', [l.id, personA.id, amount]);
+        return l;
+      };
+      const loan = await mkLoan(committeeAmount);
+      const first = await transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), loan.id, { action: 'approve' });
+      const sameAgain = await expectReject(() => transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), loan.id, { action: 'approve' }), 'The same approver approving twice');
+      const second = await transitionLoan(callerFor(approver2, 'credit_approver', 'Org', 'org'), loan.id, { action: 'approve' });
+      const managementLoan = await mkLoan(Number(authority.committee_max) + 1000000);
+      await transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), managementLoan.id, { action: 'approve' });
+      await transitionLoan(callerFor(approver2, 'credit_approver', 'Org', 'org'), managementLoan.id, { action: 'approve' });
+      const afterCommittee = (await q('SELECT status FROM loan_applications WHERE id=$1', [managementLoan.id])).rows[0].status;
+      const final = await transitionLoan(callerFor(manager, 'management', 'Org', 'org'), managementLoan.id, { action: 'approve' });
+      const detail = `committee first=${first.loan?.status}/${first.approval?.given}of${first.approval?.required} repeatBlocked=${sameAgain.rejected} second=${second.loan?.status} managementTier afterCommittee=${afterCommittee} final=${final.loan?.status}/${final.approval?.given}of${final.approval?.required}`;
+      return first.loan?.status === 'OperationsReview' && first.approval?.required === 2 && first.approval?.given === 1
+        && sameAgain.rejected && second.loan?.status === 'Approved'
+        && afterCommittee === 'OperationsReview' && final.loan?.status === 'Approved' && final.approval?.required === 3
+        ? pass('loan_approval_authority', 'Approval authority: committee tiers are enforced by amount', detail)
+        : fail('loan_approval_authority', 'Approval authority: committee tiers are enforced by amount', detail);
+    }));
+
+    // R-LN-5 / R-LN-7: the agreement states the borrower and liability basis,
+    // and no approval happens before the borrower is verified.
+    results.push(await safe('loan_borrower_structure', 'Borrower and liability structure are recorded and verified before approval', async () => {
+      const chairPerson = (await q(
+        'INSERT INTO persons (full_name, linked_user_id, consent_recorded, consent_at, created_by, is_demo) VALUES ($1,$2,true,now(),$3,true) RETURNING *',
+        [`Self-test Structure Chair ${TAG}`, chair.id, actorId],
+      )).rows[0];
+      ids.persons.push(chairPerson.id);
+      ids.memberships.push((await q(
+        "INSERT INTO memberships (person_id, group_id, join_date, status, created_by, is_demo) VALUES ($1,$2,$3,'active',$4,true) RETURNING id",
+        [chairPerson.id, group.id, addDays(today(), -200), officer.id],
+      )).rows[0].id);
+      await q(
+        "INSERT INTO leaderships (group_id, person_id, position, authority_scope, effective_from, created_by, is_demo) VALUES ($1,$2,'chairperson','group',$3,$4,true)",
+        [group.id, chairPerson.id, addDays(today(), -200), officer.id],
+      );
+      const chairCaller = callerFor(chair, 'chairperson', 'Group', group.id);
+      const base = { groupId: group.id, amount: 300000, termMonths: 6, purpose: 'Self-test borrower structure', repaymentSource: 'Sales' };
+      const missing = await expectReject(() => createLoanApplication(chairCaller, { ...base, idempotencyKey: TAG + '-noliable' }), 'An application without a liability structure');
+      const outsider = (await q(
+        'INSERT INTO persons (full_name, consent_recorded, consent_at, created_by, is_demo) VALUES ($1,true,now(),$2,true) RETURNING *',
+        [`Self-test Outsider ${TAG}`, actorId],
+      )).rows[0];
+      ids.persons.push(outsider.id);
+      const wrongBorrower = await expectReject(() => createLoanApplication(chairCaller, {
+        ...base, borrowerType: 'member', borrowerPersonId: outsider.id, liabilityStructure: 'The named member is solely liable', idempotencyKey: TAG + '-outsider',
+      }), 'A named borrower who is not an active member');
+      const ok = await createLoanApplication(chairCaller, {
+        ...base, borrowerType: 'joint', liabilityStructure: 'The group and named members are jointly liable', idempotencyKey: TAG + '-structure',
+      });
+      if (ok.loan?.id) ids.loans.push(ok.loan.id);
+      const unverified = (await q(
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by,
+           authorised_person_id, borrower_type, liability_structure, affordability_assessed_by, affordability_assessed_at, monthly_income, monthly_obligations)
+         VALUES ($1,'group_loan',400000,'Self-test unverified','6','Sales','OperationsReview',$2,$3,'group','Group joint liability',$4,now(),5000000,0) RETURNING *`,
+        [group.id, officer.id, personA.id, verifier.id],
+      )).rows[0];
+      ids.loans.push(unverified.id);
+      await q("INSERT INTO approval_steps (loan_id, step, actor_user_id, decision) VALUES ($1,'operations_review',$2,'reviewed')", [unverified.id, verifier.id]);
+      const noVerification = await expectReject(() => transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), unverified.id, { action: 'approve' }), 'Approving before the borrower is verified');
+      const detail = `noLiability=${missing.rejected} wrongBorrower=${wrongBorrower.rejected} recorded=${ok.loan?.borrower_type}/${Boolean(ok.loan?.liability_structure)} unverifiedApproveBlocked=${noVerification.rejected}`;
+      return missing.rejected && wrongBorrower.rejected && ok.loan?.borrower_type === 'joint' && ok.loan?.liability_structure
+        && ok.loan?.borrower_verified_at === null && noVerification.rejected
+        ? pass('loan_borrower_structure', 'Borrower and liability structure are recorded and verified before approval', detail)
+        : fail('loan_borrower_structure', 'Borrower and liability structure are recorded and verified before approval', detail);
+    }));
+
+    // R-LN-4: the authorised signatories' evidence is attached and required at
+    // submission, alongside the borrowing resolution and quorum evidence.
+    results.push(await safe('loan_signatory_evidence', 'A submission needs the authorised signatories evidence', async () => {
+      const chairCaller = await chairpersonCaller();
+      const created = await createLoanApplication(chairCaller, {
+        groupId: group.id, amount: 250000, termMonths: 6, purpose: 'Self-test signatory evidence', repaymentSource: 'Sales',
+        liabilityStructure: 'The group is liable', resolutionRef: crypto.randomUUID(), quorumEvidenceRef: crypto.randomUUID(),
+        idempotencyKey: TAG + '-signatory',
+      });
+      ids.loans.push(created.loan.id);
+      const blocked = await expectReject(() => transitionLoan(chairCaller, created.loan.id, { action: 'submit' }), 'Submitting without the authorised signatories evidence');
+      await q('UPDATE loan_applications SET signatory_evidence_ref=$2 WHERE id=$1', [created.loan.id, 'SIGNATORY-REGISTER-' + TAG]);
+      const submitted = await transitionLoan(chairCaller, created.loan.id, { action: 'submit' });
+      const detail = `blocked=${blocked.rejected} afterEvidence=${submitted.loan?.status}`;
+      return blocked.rejected && submitted.loan?.status === 'GroupAuthorised'
+        ? pass('loan_signatory_evidence', 'A submission needs the authorised signatories evidence', detail)
+        : fail('loan_signatory_evidence', 'A submission needs the authorised signatories evidence', detail);
+    }));
+
+    // R-LN-11: the appraisal records an affordability assessment. An income the
+    // instalment cannot be serviced from is refused, and a perfectly attended
+    // group still cannot be approved without an assessment on record.
+    results.push(await safe('loan_affordability', 'Affordability is assessed at appraisal; attendance alone never qualifies', async () => {
+      const chairCaller = await chairpersonCaller();
+      const officerCaller = callerFor(officer, 'field_officer', 'Branch', branchA.id);
+      const created = await createLoanApplication(chairCaller, {
+        groupId: group.id, amount: 1200000, termMonths: 6, purpose: 'Self-test affordability', repaymentSource: 'Sales',
+        liabilityStructure: 'The group is liable', resolutionRef: crypto.randomUUID(), quorumEvidenceRef: crypto.randomUUID(),
+        signatoryEvidenceRef: 'SIGNATORY-' + TAG, idempotencyKey: TAG + '-afford',
+      });
+      const id = created.loan.id;
+      ids.loans.push(id);
+      await transitionLoan(chairCaller, id, { action: 'submit' });
+      const tooLow = await expectReject(() => transitionLoan(officerCaller, id, {
+        action: 'appraise', borrowerVerificationRef: 'VERIFY-' + TAG, monthlyIncome: 100000, monthlyObligations: 50000,
+      }), 'Appraising an application the assessed income cannot support');
+      const ok = await transitionLoan(officerCaller, id, {
+        action: 'appraise', borrowerVerificationRef: 'VERIFY-' + TAG, monthlyIncome: 900000, monthlyObligations: 100000,
+        affordabilityNote: 'Checked against the group sales records',
+      });
+      const stored = (await q('SELECT monthly_income, monthly_obligations, affordability_assessed_at, responsible_user_id FROM loan_applications WHERE id=$1', [id])).rows[0];
+      affordabilityLoanId = id;
+      const attendanceOnly = (await q(
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by,
+           authorised_person_id, borrower_verified_by, borrower_verified_at)
+         VALUES ($1,'group_loan',300000,'Self-test attendance alone','6','Sales','OperationsReview',$2,$3,$4,now()) RETURNING *`,
+        [group.id, officer.id, personA.id, verifier.id],
+      )).rows[0];
+      ids.loans.push(attendanceOnly.id);
+      await q("INSERT INTO approval_steps (loan_id, step, actor_user_id, decision) VALUES ($1,'operations_review',$2,'reviewed')", [attendanceOnly.id, verifier.id]);
+      const blocked = await expectReject(() => transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), attendanceOnly.id, { action: 'approve' }), 'Approving without an affordability assessment');
+      const detail = `tooLow=${tooLow.rejected} appraised=${ok.loan?.status} income=${stored.monthly_income} obligations=${stored.monthly_obligations} assessed=${Boolean(stored.affordability_assessed_at)} owner=${stored.responsible_user_id === officer.id} attendanceOnlyBlocked=${blocked.rejected}`;
+      return tooLow.rejected && ok.loan?.status === 'OfficerAppraisal' && Number(stored.monthly_income) === 900000
+        && Boolean(stored.affordability_assessed_at) && stored.responsible_user_id === officer.id && blocked.rejected
+        ? pass('loan_affordability', 'Affordability is assessed at appraisal; attendance alone never qualifies', detail)
+        : fail('loan_affordability', 'Affordability is assessed at appraisal; attendance alone never qualifies', detail);
+    }));
+
+    // R-WF-13 / R-LN-9: appraisal routes through Operations and the delegated
+    // approval authority, records an offer, and the application always has a
+    // named owner and a list of what is still pending.
+    results.push(await safe('loan_offer_routing', 'Appraisal routes through Operations and delegated approval and records an offer', async () => {
+      if (!affordabilityLoanId) throw new Error('no appraised application from the affordability check');
+      const id = affordabilityLoanId;
+      const opsApprover = await mkUser('opsapprover');
+      await q('INSERT INTO guarantors (loan_id, person_id, amount) VALUES ($1,$2,$3)', [id, personA.id, 1200000]);
+      const pendingBefore = pendingRequirements((await q('SELECT * FROM loan_applications WHERE id=$1', [id])).rows[0], { required: 1, given: 0 });
+      const ops = await transitionLoan(callerFor(opsApprover, 'credit_approver', 'Org', 'org'), id, { action: 'operations_review' });
+      const approved = await transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), id, { action: 'approve' });
+      const offered = await transitionLoan(callerFor(approver, 'credit_approver', 'Org', 'org'), id, { action: 'offer' });
+      const stored = (await q('SELECT status, offered_at, responsible_user_id FROM loan_applications WHERE id=$1', [id])).rows[0];
+      const detail = `ops=${ops.loan?.status} approved=${approved.loan?.status}/${approved.approval?.given}of${approved.approval?.required} offered=${offered.loan?.status} offeredAt=${Boolean(stored.offered_at)} pendingBefore=${pendingBefore.map((p) => p.key).join('+')} owner=${stored.responsible_user_id === officer.id}`;
+      return ops.loan?.status === 'OperationsReview' && approved.loan?.status === 'Approved'
+        && stored.status === 'OfferIssued' && Boolean(stored.offered_at)
+        && pendingBefore.some((p) => p.key === 'operations_review') && stored.responsible_user_id === officer.id
+        ? pass('loan_offer_routing', 'Appraisal routes through Operations and delegated approval and records an offer', detail)
+        : fail('loan_offer_routing', 'Appraisal routes through Operations and delegated approval and records an offer', detail);
+    }));
+
+    // R-LN-12: the named borrower's own history sits beside the group profile.
+    results.push(await safe('borrower_individual_profile', "The named borrower's own history is kept alongside the group profile", async () => {
+      const person = await individualProfile(personA.id, group.id);
+      const groupProfile = await performanceProfile(group.id);
+      const detail = `person=${person?.person?.name} attendance=${person?.attendance?.display} groupAttendance=${groupProfile.attendance.display} disputes=${person?.openDisputes} activeMembership=${person?.activeMembership}`;
+      return person && person.person.id === personA.id && person.attendance.percent === 75
+        && typeof person.openDisputes === 'number' && person.activeMembership === true
+        ? pass('borrower_individual_profile', "The named borrower's own history is kept alongside the group profile", detail)
+        : fail('borrower_individual_profile', "The named borrower's own history is kept alongside the group profile", detail);
+    }));
+
+    // R-ME-1 / R-WF-6: the meeting stores its own secretary and chairperson,
+    // and a comment belongs to that meeting, not only to the group.
+    results.push(await safe('meeting_officers_and_comments', 'A meeting records its secretary and chairperson and holds its own comments', async () => {
+      const m = (await q(
+        `INSERT INTO meetings (group_id, title, scheduled_for, status, created_by, secretary_person_id, chairperson_person_id)
+         VALUES ($1,$2,$3,'closed',$4,$5,$6) RETURNING *`,
+        [group.id, 'Self-test meeting officers ' + TAG, `${today()}T09:00:00Z`, officer.id, personB.id, personA.id],
+      )).rows[0];
+      ids.meetings.push(m.id);
+      await q('INSERT INTO comments (group_id, meeting_id, body, author_user_id) VALUES ($1,$2,$3,$4)', [group.id, m.id, 'Self-test meeting comment', officer.id]);
+      const attached = (await q('SELECT count(*)::int AS n FROM comments WHERE meeting_id=$1', [m.id])).rows[0].n;
+      const names = (await q(
+        'SELECT (SELECT full_name FROM persons WHERE id=$1) AS secretary, (SELECT full_name FROM persons WHERE id=$2) AS chairperson',
+        [m.secretary_person_id, m.chairperson_person_id],
+      )).rows[0];
+      const detail = `secretary=${names.secretary} chairperson=${names.chairperson} meetingComments=${attached}`;
+      return m.secretary_person_id === personB.id && m.chairperson_person_id === personA.id && attached === 1 && Boolean(names.secretary && names.chairperson)
+        ? pass('meeting_officers_and_comments', 'A meeting records its secretary and chairperson and holds its own comments', detail)
+        : fail('meeting_officers_and_comments', 'A meeting records its secretary and chairperson and holds its own comments', detail);
+    }));
+
+    // R-WF-16: the escalation sweep follows up outstanding information too,
+    // with an owner and a deadline, and a second run creates no duplicate.
+    results.push(await safe('escalation_followups', 'Follow-ups for missed attendance, arrears, disputes and outstanding information have an owner, a deadline and no duplicates', async () => {
+      const secretaryPerson = (await q(
+        'INSERT INTO persons (full_name, linked_user_id, consent_recorded, consent_at, created_by, is_demo) VALUES ($1,$2,true,now(),$3,true) RETURNING *',
+        ['Self-test Escalation Secretary ' + TAG, other.id, actorId],
+      )).rows[0];
+      ids.persons.push(secretaryPerson.id);
+      ids.memberships.push((await q(
+        "INSERT INTO memberships (person_id, group_id, join_date, status, created_by, is_demo) VALUES ($1,$2,$3,'active',$4,true) RETURNING id",
+        [secretaryPerson.id, group.id, addDays(today(), -100), officer.id],
+      )).rows[0].id);
+      await q(
+        "INSERT INTO leaderships (group_id, person_id, position, authority_scope, effective_from, created_by, is_demo) VALUES ($1,$2,'secretary','group',$3,$4,true)",
+        [group.id, secretaryPerson.id, addDays(today(), -100), officer.id],
+      );
+      const incomplete = (await q(
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by, authorised_person_id)
+         VALUES ($1,'group_loan',200000,'Self-test outstanding information','6','Sales','Draft',$2,$3) RETURNING *`,
+        [group.id, officer.id, personA.id],
+      )).rows[0];
+      ids.loans.push(incomplete.id);
+      const out = await tx(async (client) => {
+        const first = await runEscalations(client);
+        const second = await runEscalations(client);
+        const task = (await client.query("SELECT owner_user_id, deadline FROM tasks WHERE linked_entity='LoanApplication' AND linked_id=$1", [incomplete.id])).rows[0];
+        throw Object.assign(new Error('rollback self-test'), { out: { first, second, task } });
+      }).catch((err) => err.out);
+      const detail = `outstanding=${out?.first?.outstandingInfo} repeat=${out?.second?.outstandingInfo} owner=${out?.task?.owner_user_id === other.id} deadline=${Boolean(out?.task?.deadline)} missedMeetings=${out?.first?.missedMeetings} arrears=${out?.first?.arrears} disputes=${out?.first?.disputes}`;
+      return out?.first?.outstandingInfo >= 1 && out?.second?.outstandingInfo === 0
+        && out?.task?.owner_user_id === other.id && Boolean(out?.task?.deadline)
+        ? pass('escalation_followups', 'Follow-ups for missed attendance, arrears, disputes and outstanding information have an owner, a deadline and no duplicates', detail)
+        : fail('escalation_followups', 'Follow-ups for missed attendance, arrears, disputes and outstanding information have an owner, a deadline and no duplicates', detail);
+    }));
+
+    // R-PY-8: a screenshot alone never confirms a receipt, so it cannot settle
+    // a submission; independent source evidence does.
+    results.push(await safe('receipt_source_evidence', 'Receipts need independent source evidence; a screenshot alone cannot settle', async () => {
+      const vcaller = callerFor(verifier, 'verifier', 'Group', group.id);
+      const vcaller2 = callerFor(verifier2, 'verifier', 'Group', group.id);
+      const shotSub = (await q(
+        `INSERT INTO group_submissions (group_id, period_start, period_end, totals, total_amount, submitted_by)
+         VALUES ($1,$2,$3,'{}',50000,$4) RETURNING *`, [group.id, addDays(today(), -20), today(), treasurer.id],
+      )).rows[0];
+      ids.submissions.push(shotSub.id);
+      const shot = await recordReceipt(vcaller, {
+        groupId: group.id, amount: 50000, receiptDate: today(), sourceRef: TAG + '-SHOT', destination: 'Yopsa collection account',
+        channel: 'mobile_money', evidenceType: 'screenshot', evidenceRef: 'phone-photo.jpg', submissionId: shotSub.id, idempotencyKey: TAG + '-shot',
+      });
+      const blocked = await verifySubmission(vcaller2, { submissionId: shotSub.id });
+      const stmt = await recordReceipt(vcaller, {
+        groupId: group.id, amount: 50000, receiptDate: today(), sourceRef: TAG + '-STMT', destination: 'Yopsa collection account',
+        channel: 'mobile_money', evidenceType: 'mobile_money_statement', evidenceRef: 'statement-2026-12', submissionId: shotSub.id, idempotencyKey: TAG + '-stmt',
+      });
+      const verified = await verifySubmission(vcaller2, { submissionId: shotSub.id });
+      const detail = `screenshotStatus=${shot.receipt?.status} screenshotSourceVerified=${Boolean(shot.receipt?.source_verified_by)} verifyWithScreenshot=${blocked.status}/${blocked.received} statementStatus=${stmt.receipt?.status} statementSourceVerified=${Boolean(stmt.receipt?.source_verified_by)} verifyWithStatement=${verified.status}`;
+      return shot.receipt?.status === 'pending_source_check' && !shot.receipt?.source_verified_by
+        && blocked.status === 'difference' && blocked.received === 0
+        && stmt.receipt?.status === 'confirmed' && Boolean(stmt.receipt?.source_verified_by)
+        && verified.status === 'verified'
+        ? pass('receipt_source_evidence', 'Receipts need independent source evidence; a screenshot alone cannot settle', detail)
+        : fail('receipt_source_evidence', 'Receipts need independent source evidence; a screenshot alone cannot settle', detail);
+    }));
+
+    // R-PY-9: a repeated provider message is stored once.
+    results.push(await safe('provider_message_dedup', 'A repeated provider message is deduplicated', async () => {
+      const itc = callerFor(itadmin, 'it_admin', 'Org', 'org');
+      const msg = TAG + '-MSG-1';
+      const p1 = await recordProviderEvent(itc, { provider: 'mobile_money', providerMessageId: msg, payload: { amount: 50000 } });
+      const p2 = await recordProviderEvent(itc, { provider: 'mobile_money', providerMessageId: msg, payload: { amount: 50000 } });
+      const rows = (await q('SELECT count(*)::int AS n FROM provider_events WHERE provider_message_id=$1', [msg])).rows[0].n;
+      const detail = `firstDuplicate=${p1.duplicate} secondDuplicate=${p2.duplicate} sameEvent=${p1.event?.id === p2.event?.id} stored=${rows}`;
+      return p1.duplicate === false && p2.duplicate === true && p1.event?.id === p2.event?.id && rows === 1
+        ? pass('provider_message_dedup', 'A repeated provider message is deduplicated', detail)
+        : fail('provider_message_dedup', 'A repeated provider message is deduplicated', detail);
     }));
 
     // Dashboard totals: distinct people, the three flows kept apart, and the
@@ -608,6 +903,285 @@ export async function runSystemChecks(actor) {
       return peopleOk && flowsOk && overdueOk && topOk
         ? pass('dashboard_totals', 'Dashboard totals reconcile and ranking excludes only more than 30 days', detail)
         : fail('dashboard_totals', 'Dashboard totals reconcile and ranking excludes only more than 30 days', detail);
+    }));
+
+    // R-DB-1/3/4/5/6/7/8/10/11/12: every report card is cut off at the as-of
+    // date, bounded by the period and the filters, drills down to its own rows,
+    // and reconciles its totals (gender split, total payable, collections) while
+    // carrying the refresh time, cut-off and reconciliation status.
+    results.push(await safe('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', async () => {
+      const managerCaller = callerFor(manager, 'management', 'Org', 'org');
+      const reportLoan = (await q(
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by)
+         VALUES ($1,'report_check',150000,'Self-test report period','6','Sales','Disbursed',$2) RETURNING *`,
+        [group.id, officer.id],
+      )).rows[0];
+      ids.loans.push(reportLoan.id);
+      // Two tranches of one loan: counted once, and the value is capped at the
+      // approved principal even if the tranches together exceed it.
+      await q("INSERT INTO disbursements (loan_id, amount, disbursed_on, confirmed_by) VALUES ($1,100000,$2,$3)", [reportLoan.id, addDays(today(), -40), verifier.id]);
+      await q("INSERT INTO disbursements (loan_id, amount, disbursed_on, confirmed_by) VALUES ($1,160000,$2,$3)", [reportLoan.id, today(), verifier.id]);
+      // A second loan whose only tranche is outside the period, to prove the
+      // period bound rather than the cut-off.
+      const oldLoan = (await q(
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, status, created_by)
+         VALUES ($1,'report_old',100000,'Self-test report period','6','Sales','Disbursed',$2) RETURNING *`,
+        [group.id, officer.id],
+      )).rows[0];
+      ids.loans.push(oldLoan.id);
+      await q("INSERT INTO disbursements (loan_id, amount, disbursed_on, confirmed_by) VALUES ($1,100000,$2,$3)", [oldLoan.id, addDays(today(), -40), verifier.id]);
+      await q(
+        `INSERT INTO mock_ledger_accounts (group_id, principal, interest_due, fees_due, schedule) VALUES ($1,150000,15000,5000,$2)
+         ON CONFLICT (group_id) DO UPDATE SET principal=EXCLUDED.principal, interest_due=EXCLUDED.interest_due, fees_due=EXCLUDED.fees_due, schedule=EXCLUDED.schedule`,
+        [group.id, JSON.stringify([
+          { due_date: addDays(today(), -10), amount: 40000 },
+          { due_date: today(), amount: 40000 },
+          { due_date: addDays(today(), 30), amount: 80000 },
+        ])],
+      );
+      // R-DB-3: gender is self-reported on the person record (the registration
+      // route allows Female, Male, Other and NotStated), so the fixture holds one
+      // member of each, including one who did not state it, and the card has to
+      // report all four categories.
+      const personD = await mkPerson('Self-test Member D', addDays(today(), -10));
+      for (const [person, gender] of [[personA, 'Female'], [personB, 'Male'], [personC, 'Other'], [personD, 'NotStated']]) {
+        await q('UPDATE persons SET gender=$2 WHERE id=$1', [person.id, gender]);
+      }
+      const dashStarted = Date.now();
+      const collectionsBefore = await dashboardData(managerCaller, { branchId: branchA.id, from: today(), to: today() });
+      // R-DB-8: a confirmed receipt with a part-allocation, so the collections
+      // card has to move by exactly the receipt and by the unallocated remainder.
+      const reportVerifier = callerFor(verifier, 'verifier', 'Group', group.id);
+      const reportReceipt = (await recordReceipt(reportVerifier, {
+        groupId: group.id, amount: 40000, receiptDate: today(), sourceRef: TAG + '-REPORT',
+        destination: 'Yopsa collection account', channel: 'mobile_money',
+        evidenceType: 'mobile_money_statement', evidenceRef: 'statement-' + TAG, idempotencyKey: TAG + '-report-receipt',
+      })).receipt;
+      ids.receipts.push(reportReceipt.id);
+      await allocateReceipt(reportVerifier, { receiptId: reportReceipt.id, amount: 15000, category: 'savings', idempotencyKey: TAG + '-report-alloc' });
+      const inPeriod = await dashboardData(managerCaller, { branchId: branchA.id, from: today(), to: today() });
+      const dashEnded = Date.now();
+      const oldInPeriod = await dashboardData(managerCaller, { branchId: branchA.id, product: 'report_old', from: today(), to: today() });
+      const oldBefore = await dashboardData(managerCaller, { branchId: branchA.id, product: 'report_old', from: addDays(today(), -60), to: today() });
+      const atCutoff = await dashboardData(managerCaller, { branchId: branchA.id, to: addDays(today(), -1) });
+      const district = await dashboardData(managerCaller, { branchId: branchA.id, district: 'Test' });
+      const noDistrict = await dashboardData(managerCaller, { branchId: branchA.id, district: 'No Such District' });
+      const product = await dashboardData(managerCaller, { branchId: branchA.id, product: 'report_check', from: today(), to: today() });
+      const noProduct = await dashboardData(managerCaller, { branchId: branchA.id, product: 'no_such_product' });
+      const earlyCutoff = await dashboardData(managerCaller, { branchId: branchA.id, to: addDays(today(), -11) });
+      const drillLoans = await drilldown(managerCaller, 'loansAdvanced', { branchId: branchA.id, from: today(), to: today() });
+      const drillPrincipal = await drilldown(managerCaller, 'outstandingPrincipal', { branchId: branchA.id });
+      const drillPayable = await drilldown(managerCaller, 'totalPayable', { branchId: branchA.id });
+      const drillTop = await drilldown(managerCaller, 'topTen', { branchId: branchA.id });
+      const drillMembers = await drilldown(managerCaller, 'members', { branchId: branchA.id });
+      // A branch with no groups in scope has nothing open, so the reconciliation
+      // status there has to read 'reconciled' while Branch A reads 'attention'.
+      const branchBReport = await dashboardData(managerCaller, { branchId: branchB.id, from: today(), to: today() });
+      const branchAGroups = (await q('SELECT id FROM groups WHERE branch_id=$1', [branchA.id])).rows.map((r) => r.id);
+      // The collections figures and the open posting failures, recomputed from
+      // the receipt, allocation and exception rows the card derives them from.
+      const periodReceipts = Number((await q(
+        'SELECT COALESCE(SUM(amount),0) AS v FROM receipts WHERE group_id = ANY($1::uuid[]) AND receipt_date = $2::date', [branchAGroups, today()],
+      )).rows[0].v);
+      const periodAllocations = Number((await q(
+        `SELECT COALESCE(SUM(a.amount),0) AS v FROM allocations a JOIN receipts r ON r.id=a.receipt_id
+         WHERE r.group_id = ANY($1::uuid[]) AND r.receipt_date = $2::date`, [branchAGroups, today()],
+      )).rows[0].v);
+      const openExceptions = (await q(
+        `SELECT count(*)::int AS n FROM finance_exceptions e JOIN group_submissions s ON s.id::text = e.entity_id
+         WHERE e.status='open' AND s.group_id = ANY($1::uuid[])`, [branchAGroups],
+      )).rows[0].n;
+      // R-DB-3: the four self-reported categories add up to the people total and
+      // match the member drill-down row for row.
+      const GENDERS = ['Female', 'Male', 'Other', 'NotStated'];
+      const cardGender = Object.fromEntries(inPeriod.cards.members.gender.map((r) => [r.gender, r.n]));
+      const drillGender = {};
+      for (const row of new Map(drillMembers.map((r) => [r.id, r])).values()) drillGender[row.gender] = (drillGender[row.gender] || 0) + 1;
+      const genderOk = inPeriod.cards.members.gender.reduce((s, r) => s + r.n, 0) === inPeriod.cards.members.people
+        && Object.keys(cardGender).every((g) => GENDERS.includes(g))
+        && GENDERS.every((g) => (cardGender[g] || 0) === (drillGender[g] || 0) && (cardGender[g] || 0) >= 1);
+      // R-DB-7: principal, recognised interest and fees stay separate and still
+      // add up, on the card and on its drill-down.
+      const payable = inPeriod.cards.totalPayable;
+      const payableSum = payable.principal + payable.interest + payable.fees;
+      const payableOk = payable.principal === 150000 && payable.interest === 15000 && payable.fees === 5000
+        && payableSum === 170000 && payable.principal === inPeriod.cards.outstandingPrincipal
+        && Number(drillPayable[0]?.principal) === 150000 && Number(drillPayable[0]?.interest_due) === 15000
+        && Number(drillPayable[0]?.fees_due) === 5000 && Number(drillPayable[0]?.total_payable) === payableSum;
+      // R-DB-8: due vs overdue, verified receipts, unallocated funds and open
+      // posting failures all come from the ledger, receipt and exception rows;
+      // the posting-failure check above leaves one exception open, so the card
+      // must report it, and a verified submission that never posted keeps the
+      // verified count above the posted count.
+      const arrears = inPeriod.cards.arrears;
+      const collectionsOk = arrears.due === 80000 && arrears.overdue === 40000
+        && arrears.due === inPeriod.cards.outstandingAtCutoff
+        && arrears.verifiedReceipts === periodReceipts && arrears.unallocated === periodReceipts - periodAllocations
+        && arrears.verifiedReceipts - collectionsBefore.cards.arrears.verifiedReceipts === 40000
+        && arrears.unallocated - collectionsBefore.cards.arrears.unallocated === 25000
+        && arrears.postingFailures === openExceptions && arrears.postingFailures >= 1
+        && inPeriod.cards.flows.verified.count > inPeriod.cards.flows.posted.count;
+      // R-DB-11: the figures carry their last refresh, the financial cut-off and
+      // a reconciliation status that follows the open exceptions.
+      const refreshedAt = Date.parse(inPeriod.meta.lastRefreshed);
+      const metaOk = inPeriod.meta.cutoff === today() && atCutoff.meta.cutoff === addDays(today(), -1)
+        && Number.isFinite(refreshedAt) && refreshedAt >= dashStarted && refreshedAt <= dashEnded
+        && inPeriod.meta.reconciliationStatus === (arrears.postingFailures > 0 ? 'attention' : 'reconciled')
+        && inPeriod.meta.reconciliationStatus === 'attention'
+        && branchBReport.meta.cutoff === today() && branchBReport.cards.arrears.postingFailures === 0
+        && branchBReport.meta.reconciliationStatus === 'reconciled';
+      const ok = inPeriod.cards.loansAdvanced.count === 1 && inPeriod.cards.loansAdvanced.value === 150000
+        && oldInPeriod.cards.loansAdvanced.count === 0 && oldBefore.cards.loansAdvanced.count === 1 && oldBefore.cards.loansAdvanced.value === 100000
+        && atCutoff.cards.groups.total === 0 && district.cards.groups.total === 2 && noDistrict.cards.groups.total === 0
+        && product.cards.loansAdvanced.count === 1 && noProduct.cards.loansAdvanced.count === 0
+        && inPeriod.cards.outstandingAtCutoff === 80000 && earlyCutoff.cards.outstandingAtCutoff === 0
+        && inPeriod.cards.arrears.overdue === 40000
+        && drillLoans.length === 1 && drillPrincipal.length === 1 && Number(drillPrincipal[0].principal) === 150000
+        && drillPayable.length === 1 && Number(drillPayable[0].total_payable) === 170000 && Array.isArray(drillTop)
+        && genderOk && payableOk && collectionsOk && metaOk;
+      const detail = `period=${inPeriod.cards.loansAdvanced.count}/${inPeriod.cards.loansAdvanced.value} old=${oldInPeriod.cards.loansAdvanced.count}/${oldBefore.cards.loansAdvanced.value} cutoffGroups=${atCutoff.cards.groups.total} district=${district.cards.groups.total}/${noDistrict.cards.groups.total} product=${product.cards.loansAdvanced.count}/${noProduct.cards.loansAdvanced.count} asOf=${inPeriod.cards.outstandingAtCutoff}/${earlyCutoff.cards.outstandingAtCutoff} overdue=${inPeriod.cards.arrears.overdue} drill=${drillLoans.length}/${drillPrincipal.length}/${drillPayable.length}/${drillTop.length} gender=${GENDERS.map((g) => `${g}=${cardGender[g] || 0}`).join(',')} of ${inPeriod.cards.members.people} payable=${payable.principal}+${payable.interest}+${payable.fees}=${payableSum} due=${arrears.due}/overdue=${arrears.overdue} receipts=${arrears.verifiedReceipts}/${periodReceipts} unallocated=${arrears.unallocated}/${periodReceipts - periodAllocations} failures=${arrears.postingFailures}/${openExceptions} verifiedVsPosted=${inPeriod.cards.flows.verified.count}/${inPeriod.cards.flows.posted.count} meta=${inPeriod.meta.cutoff}:${inPeriod.meta.reconciliationStatus}/${branchBReport.meta.reconciliationStatus} refreshed=${Number.isFinite(refreshedAt)}`;
+      return ok
+        ? pass('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', detail)
+        : fail('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', detail);
+    }));
+
+    // R-GT-1 / R-GT-3: the five concept group types are configured and usable
+    // as a group's type, and the type is a category label only — registration
+    // evidence is a separate fact that starts unproved.
+    results.push(await safe('group_types_and_label', 'All five group types exist, and a type label never proves legal registration', async () => {
+      const TYPES = ['VSLA', 'InvestmentClub', 'Association', 'Cooperative', 'SACCO'];
+      const configs = (await q('SELECT type, label, categories FROM group_type_configs')).rows;
+      const configured = new Map(configs.map((c) => [c.type, c]));
+      const allConfigured = TYPES.every((t) => configured.has(t) && Boolean(configured.get(t).label) && Array.isArray(configured.get(t).categories));
+      const sacco = (await q(
+        `INSERT INTO groups (name, type, branch_id, status, created_by, is_demo)
+         VALUES ($1,'SACCO',$2,'Draft',$3,true) RETURNING *`,
+        [`Self-test SACCO ${TAG}`, branchA.id, officer.id],
+      )).rows[0];
+      ids.groups.push(sacco.id);
+      const unknown = await expectReject(() => q(
+        `INSERT INTO groups (name, type, branch_id, status, created_by, is_demo)
+         VALUES ($1,'NotAConceptType',$2,'Draft',$3,true)`,
+        [`Self-test unknown type ${TAG}`, branchA.id, officer.id],
+      ), 'An unknown group type');
+      const detail = `types=${TYPES.map((t) => `${t}=${configured.get(t)?.label || 'missing'}`).join(', ')} usable=${sacco.type}/${sacco.status} evidence=${sacco.registration_evidence_status} unknownTypeRejected=${unknown.rejected}`;
+      return allConfigured && sacco.type === 'SACCO' && sacco.status === 'Draft'
+        && sacco.registration_evidence_status === 'NotProvided' && unknown.rejected
+        ? pass('group_types_and_label', 'All five group types exist, and a type label never proves legal registration', detail)
+        : fail('group_types_and_label', 'All five group types exist, and a type label never proves legal registration', detail);
+    }));
+
+    // R-PY-4 / R-WF-11: an entry and its receipt keep every required field, and
+    // the member sees their own entry as Pending, Verified or Disputed.
+    results.push(await safe('payment_record_and_member_view', 'Payments store their full record, and the member sees Pending, Verified and Disputed', async () => {
+      const memberPerson = (await q(
+        `INSERT INTO persons (full_name, linked_user_id, consent_recorded, consent_at, created_by, is_demo)
+         VALUES ($1,$2,true,now(),$3,true) RETURNING *`,
+        [`Self-test Member View ${TAG}`, dual.id, actorId],
+      )).rows[0];
+      ids.persons.push(memberPerson.id);
+      ids.memberships.push((await q(
+        "INSERT INTO memberships (person_id, group_id, join_date, status, created_by, is_demo) VALUES ($1,$2,$3,'active',$4,true) RETURNING id",
+        [memberPerson.id, group.id, addDays(today(), -400), officer.id],
+      )).rows[0].id);
+      const memberCaller = callerFor(dual, 'member', 'Group', group.id);
+      const tcaller = callerFor(treasurer, 'treasurer', 'Group', group.id);
+      const vcaller = callerFor(verifier, 'verifier', 'Group', group.id);
+      const day = addDays(today(), -300);
+      const rec = await recordPaymentEntry(tcaller, { groupId: group.id, memberPersonId: memberPerson.id, category: 'social_fund', amount: 25000, collectionDate: day, idempotencyKey: TAG + '-mv-entry' });
+      ids.entries.push(rec.entry.id);
+      const subR = await submitGroup(tcaller, { groupId: group.id, periodStart: day, periodEnd: day, idempotencyKey: TAG + '-mv-sub' });
+      ids.submissions.push(subR.submission.id);
+      const chip = async () => (await memberPaymentView(memberCaller)).find((r) => r.id === rec.entry.id)?.chip;
+      const pending = await chip();
+      const rcpt = await recordReceipt(vcaller, {
+        groupId: group.id, amount: 25000, receiptDate: day, sourceRef: TAG + '-MV', destination: 'Yopsa collection account',
+        channel: 'mobile_money', evidenceType: 'mobile_money_statement', evidenceRef: 'statement-' + TAG,
+        submissionId: subR.submission.id, idempotencyKey: TAG + '-mv-receipt',
+      });
+      ids.receipts.push(rcpt.receipt.id);
+      await verifySubmission(vcaller, { submissionId: subR.submission.id });
+      // The member's chip reads Verified once the verified submission posts.
+      const posted = await postToLedger(vcaller, { submissionId: subR.submission.id });
+      const verified = await chip();
+      const dispute = (await q(
+        `INSERT INTO disputes (kind, entity, entity_id, group_id, person_id, raised_by_user_id, reason, original_value, assigned_to_user_id, is_demo)
+         VALUES ('payment','PaymentEntry',$1,$2,$3,$4,$5,'25000',$6,true) RETURNING *`,
+        [rec.entry.id, group.id, memberPerson.id, dual.id, 'Self-test dispute of the recorded amount', verifier.id],
+      )).rows[0];
+      const disputed = await chip();
+      await q("UPDATE disputes SET status='resolved', resolution='Amount confirmed against the statement', reviewer_user_id=$2, resolved_at=now() WHERE id=$1", [dispute.id, verifier.id]);
+      const afterResolve = await chip();
+      const storedEntry = (await q('SELECT * FROM payment_entries WHERE id=$1', [rec.entry.id])).rows[0];
+      const storedReceipt = (await q('SELECT * FROM receipts WHERE id=$1', [rcpt.receipt.id])).rows[0];
+      const iso = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+      const entryOk = storedEntry.category === 'social_fund' && storedEntry.member_person_id === memberPerson.id
+        && Number(storedEntry.amount) === 25000 && iso(storedEntry.collection_date) === day;
+      const receiptOk = iso(storedReceipt.receipt_date) === day && storedReceipt.source_ref === TAG + '-MV'
+        && storedReceipt.destination === 'Yopsa collection account' && storedReceipt.channel === 'mobile_money'
+        && Boolean(storedReceipt.evidence_ref);
+      const detail = `entry=${storedEntry.category}/${iso(storedEntry.collection_date)}/${storedEntry.amount} receipt=${iso(storedReceipt.receipt_date)}/${storedReceipt.source_ref}/${storedReceipt.destination} posted=${posted.status} chips=${pending}->${verified}->${disputed}->${afterResolve}`;
+      return entryOk && receiptOk && posted.status === 'posted' && pending === 'Pending' && verified === 'Verified'
+        && disputed === 'Disputed' && afterResolve === 'Verified'
+        ? pass('payment_record_and_member_view', 'Payments store their full record, and the member sees Pending, Verified and Disputed', detail)
+        : fail('payment_record_and_member_view', 'Payments store their full record, and the member sees Pending, Verified and Disputed', detail);
+    }));
+
+    // R-WF-10: a discrepancy stays visible and assigned — an open task and a
+    // notification, both with an owner and a deadline, and a repeat run adds
+    // no duplicates.
+    results.push(await safe('difference_assigned', 'A payment difference leaves an assigned task with an owner and a deadline', async () => {
+      const vcaller = callerFor(verifier, 'verifier', 'Group', group.id);
+      const day = addDays(today(), -290);
+      const diffSub = (await q(
+        `INSERT INTO group_submissions (group_id, period_start, period_end, totals, total_amount, submitted_by)
+         VALUES ($1,$2,$3,'{"savings":90000}',90000,$4) RETURNING *`,
+        [group.id, day, day, treasurer.id],
+      )).rows[0];
+      ids.submissions.push(diffSub.id);
+      const rcpt = (await q(
+        `INSERT INTO receipts (group_id, submission_id, amount, receipt_date, source_ref, destination, channel, evidence_ref, recorded_by)
+         VALUES ($1,$2,60000,$3,$4,'Bank','bank','selftest',$5) RETURNING *`,
+        [group.id, diffSub.id, day, TAG + '-DIFF', verifier.id],
+      )).rows[0];
+      ids.receipts.push(rcpt.id);
+      const first = await verifySubmission(vcaller, { submissionId: diffSub.id });
+      const second = await verifySubmission(vcaller, { submissionId: diffSub.id });
+      const tasks = (await q("SELECT * FROM tasks WHERE linked_entity='GroupSubmission' AND linked_id=$1", [diffSub.id])).rows;
+      const notes = (await q('SELECT * FROM notifications WHERE dedupe_key=$1', [`difference-notify:${diffSub.id}`])).rows;
+      const status = (await q('SELECT status, difference FROM group_submissions WHERE id=$1', [diffSub.id])).rows[0];
+      const task = tasks[0];
+      const owner = task?.owner_user_id || null;
+      // The owner is a real holder of the verifier role (never the submitter).
+      const ownerIsVerifier = owner
+        ? (await q("SELECT 1 FROM role_assignments WHERE user_id=$1 AND role='verifier' AND status='active' LIMIT 1", [owner])).rowCount > 0
+        : false;
+      const detail = `difference=${first.difference} status=${status.status}/${status.difference} repeat=${second.status} tasks=${tasks.length} owner=${owner ? 'set' : 'missing'} ownerIsVerifier=${ownerIsVerifier} notSubmitter=${owner !== treasurer.id} open=${task?.status} deadline=${Boolean(task?.deadline)} notifications=${notes.length} notifyOwner=${notes[0]?.user_id === owner}`;
+      return first.status === 'difference' && first.difference === -30000 && status.status === 'difference'
+        && second.status === 'difference'
+        && tasks.length === 1 && task.status === 'open' && Boolean(task.deadline)
+        && owner !== treasurer.id && (ownerIsVerifier || owner === verifier.id)
+        && notes.length === 1 && notes[0].user_id === owner && Boolean(notes[0].deadline)
+        ? pass('difference_assigned', 'A payment difference leaves an assigned task with an owner and a deadline', detail)
+        : fail('difference_assigned', 'A payment difference leaves an assigned task with an owner and a deadline', detail);
+    }));
+
+    // R-LN-13 / R-RK-6: the ranking is an internal operational label, carries no
+    // credit score, and says so on its own output.
+    results.push(await safe('ranking_labels', 'The ranking carries no credit score and is labelled an internal operational ranking', async () => {
+      const rank = await computeRanking({ client: { query: q } });
+      const keys = new Set();
+      const walk = (v) => {
+        if (Array.isArray(v)) v.forEach(walk);
+        else if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => { keys.add(k); walk(x); });
+      };
+      walk(rank);
+      const creditKeys = [...keys].filter((k) => /credit/i.test(k));
+      const labelOk = /internal operational ranking/i.test(rank.label) && /not a credit score/i.test(rank.label) && /loan approval/i.test(rank.label);
+      const detail = `label="${rank.label}" creditKeys=${creditKeys.join(',') || 'none'} groups=${rank.groups.length}`;
+      return labelOk && creditKeys.length === 0
+        ? pass('ranking_labels', 'The ranking carries no credit score and is labelled an internal operational ranking', detail)
+        : fail('ranking_labels', 'The ranking carries no credit score and is labelled an internal operational ranking', detail);
     }));
 
     // Audit chain
@@ -636,6 +1210,13 @@ export async function runSystemChecks(actor) {
           await client.query('UPDATE payment_entries SET is_demo=true WHERE group_id=$1', [g]);
           await client.query('DELETE FROM payment_entries WHERE group_id=$1', [g]);
         });
+        // Follow-ups point at the submission or loan, so they go first: once
+        // the parent row is gone the linked id no longer resolves.
+        await q(
+          `DELETE FROM tasks WHERE linked_id IN (SELECT id::text FROM group_submissions WHERE group_id=$1)
+             OR linked_id IN (SELECT id::text FROM loan_applications WHERE group_id=$1)`, [g],
+        );
+        await q("DELETE FROM notifications WHERE dedupe_key IN (SELECT 'difference-notify:' || id FROM group_submissions WHERE group_id=$1)", [g]);
         await q('DELETE FROM group_submissions WHERE group_id=$1', [g]);
         await q('DELETE FROM attendance_records WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
         await q('DELETE FROM minutes WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
@@ -643,13 +1224,14 @@ export async function runSystemChecks(actor) {
         await q('DELETE FROM action_items WHERE group_id=$1', [g]);
         await q('DELETE FROM meeting_documents WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
         await q('DELETE FROM meeting_amendments WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
+        await q('DELETE FROM comments WHERE group_id=$1', [g]);
+        await q('DELETE FROM disputes WHERE group_id=$1', [g]);
         await q('DELETE FROM meetings WHERE group_id=$1', [g]);
         await q('DELETE FROM approval_steps WHERE loan_id IN (SELECT id FROM loan_applications WHERE group_id=$1)', [g]);
         await q('DELETE FROM guarantors WHERE loan_id IN (SELECT id FROM loan_applications WHERE group_id=$1)', [g]);
         await q('DELETE FROM disbursements WHERE loan_id IN (SELECT id FROM loan_applications WHERE group_id=$1)', [g]);
         await q('DELETE FROM loan_applications WHERE group_id=$1', [g]);
         await q('DELETE FROM mock_ledger_accounts WHERE group_id=$1', [g]);
-        await q('DELETE FROM tasks WHERE linked_id IN (SELECT id::text FROM group_submissions WHERE group_id=$1) OR linked_id IN (SELECT id::text FROM loan_applications WHERE group_id=$1)', [g]);
         await q('DELETE FROM leaderships WHERE group_id=$1', [g]);
         await q('DELETE FROM file_objects WHERE group_id=$1', [g]);
         await q('DELETE FROM learning_assignments WHERE group_id=$1', [g]);
@@ -662,6 +1244,10 @@ export async function runSystemChecks(actor) {
           await c.query('DELETE FROM groups WHERE id=$1', [g]);
         }
         for (const id of ids.persons) await c.query('DELETE FROM persons WHERE id=$1', [id]);
+        // The hourly escalation sweep can hand a self-test officer a follow-up
+        // task while a run is in progress; drop those before their owner goes.
+        await c.query('DELETE FROM tasks WHERE owner_user_id = ANY($1::uuid[])', [ids.users]);
+        await c.query('DELETE FROM notifications WHERE user_id = ANY($1::uuid[])', [ids.users]);
         for (const id of ids.users) {
           await c.query('DELETE FROM idempotency_keys WHERE user_id=$1', [id]);
           await c.query('DELETE FROM users WHERE id=$1', [id]);
@@ -669,6 +1255,7 @@ export async function runSystemChecks(actor) {
       });
       for (const id of ids.branches) await q('DELETE FROM org_branches WHERE id=$1', [id]);
       await q("DELETE FROM idempotency_keys WHERE key LIKE $1", [TAG + '%']);
+      await q("DELETE FROM provider_events WHERE provider_message_id LIKE $1", [TAG + '%']);
     } catch (err) {
       cleanupErrors.push(String(err.message));
     }

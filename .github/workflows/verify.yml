@@ -5,6 +5,8 @@ name: verify
 #   - the database proofs run as the least-privilege application role
 #   - the in-app system checks run from the CLI against the database
 #   - the negative tests run through the HTTP API as real seeded users
+#   - the workflow tests drive the meeting, duplicate-person, dispute and
+#     learning flows end to end through the same HTTP API
 #   - the clock proof runs at 1, 31 and 100 days in both directions: seed
 #     backdated (anchor) and the whole stack moved forward with libfaketime
 #   - npm audit and gitleaks guard dependencies and secrets
@@ -21,7 +23,7 @@ permissions:
 
 jobs:
   verify:
-    name: Database proofs, system checks, negative tests, audit, secrets
+    name: Database proofs, system checks, negative tests, workflow tests, audit, secrets
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -54,8 +56,12 @@ jobs:
       API_BASE: http://localhost:8080/api
       # CI floors: a check or test may be added, but silently removing one must
       # fail the run.
-      MIN_SYSTEM_CHECKS: '35'
-      MIN_NEGATIVE_TESTS: '15'
+      MIN_SYSTEM_CHECKS: '50'
+      MIN_NEGATIVE_TESTS: '18'
+      MIN_WORKFLOW_TESTS: '4'
+      # A money/access regression blocks launch (R-LA-11): the named checks
+      # must pass, not merely exist.
+      LAUNCH_GATE: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -112,6 +118,10 @@ jobs:
         working-directory: server
         run: node scripts/negative-tests.mjs
 
+      - name: Workflow tests
+        working-directory: server
+        run: node scripts/workflow-tests.mjs
+
       - name: Old-schema upgrade matches a fresh schema
         run: ./scripts/schema-diff.sh
 
@@ -128,6 +138,25 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  inventory:
+    # Fails when a route, a client screen or a scheduled job is added without a
+    # test: docs/function-inventory-baseline.json records the gaps that already
+    # exist, so this is a ratchet rather than a demand for instant coverage.
+    # The committed docs/FUNCTION_INVENTORY.md must also match the source.
+    name: Function inventory — every route, screen and job has a test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Regenerate the inventory
+        run: node scripts/function-inventory.mjs
+      - name: The committed inventory matches the source
+        run: git diff --exit-code docs/FUNCTION_INVENTORY.md
+      - name: Every route, screen and job has a test
+        run: node scripts/function-inventory.mjs --check
 
   clock:
     name: Clock proof — ${{ matrix.direction }} ${{ matrix.days }}d

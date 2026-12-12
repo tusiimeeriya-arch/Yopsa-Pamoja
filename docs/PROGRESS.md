@@ -107,3 +107,189 @@ is confirmed by the operator with the commands in `docs/DEPLOYMENT.md`.
 | 11 | Scheduled backup and monitoring timers | written, NOT VERIFIED HERE | `deploy/systemd/pamoja-{backup,monitor}.{service,timer}`; monitor covers disk ≥80 %, certificate <14 days, failed jobs in 24 h, audit hash chain, backup age >26 h. Needs the server; `monitor.sh` was syntax-checked only. |
 | 12 | Runbook | done | `docs/DEPLOYMENT.md`: topology, roles, prerequisites, secrets rules, staging steps S1–S11 with the exact operator command and the output to paste back, everyday operations, rotation, incident table, production steps P1–P8 (documented, not executed), and the verification table in §7. |
 | 13 | One pull request | done | This branch, `deploy-staging` → `main`. |
+
+## Pass 7 — Concept compliance, Pass 1: traceability matrix (branch `compliance-testing-pass`)
+
+Analysis only. No application code changed. Matrix: `docs/REQUIREMENTS_TRACEABILITY.md`
++ `docs/requirements.json` (136 rows, the document's ids, no invented requirements).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Survey the repository and the running stack | done | Running product is `server/` (Node) + `web/` (React) on compose; `backend/` (Go) and `app/` (Flutter) are present but unwired. `curl /api/health` → `{"status":"ok","database":true}`. |
+| 2 | Rebuild the stale sandbox database before judging anything | done | Sandbox had 5 of 15 triggers (older schema); rebuilt from `server/src/schema.sql` → `pg_trigger = 15`, re-seeded. All rows were demo rows (`users/groups/persons non_demo=0`). No code changed. |
+| 3 | Run every suite that can run here | done | `IN-APP SYSTEM CHECKS: 35 passed, 0 failed, 35 total`; `NEGATIVE TESTS: 16 passed, 0 failed`; `npm test` → `# tests 20 / # pass 20 / # fail 0`; demo-row safety `5→5, 19→19, 4→4, 14→14, 13→13`. |
+| 4 | Build the matrix, one row per document requirement | done | 136 rows: 42 COMPLETE AND TESTED, 44 COMPLETE NOT YET TESTED, 41 PARTIAL, 7 MISSING, 2 DECISION NEEDED. Counts printed in the document. |
+| 5 | List every non-complete row by priority | done | P-A money/access: 12 PARTIAL, 2 MISSING. P-B workflows: 10 PARTIAL, 1 MISSING. P-C reports/UI: 16 PARTIAL, 1 MISSING. P-D documents: 3 PARTIAL, 3 MISSING. Full lists in the matrix. |
+| 6 | Record the DECISION NEEDED policy values | done | 9 configuration keys with current defaults, owners and assumption ids (A-002/003/005/006/007/010/011/012/013/021). No policy invented. |
+| 7 | Report what this pass found that was not in the prompt | done | Two backends in one repo; `docs/RBAC.md` generated from the Go skeleton, not the live `server/src/authz.js`; `loans.approval_authority` defined but never read; dashboard `from`/`to` accepted but not applied; no store policy register, user guides, success-measures report or launch gate. |
+| 8 | Open the Pass 1 pull request and stop | done | This branch. No fixes started. |
+
+Resume point if capacity runs out: Pass 2, P-A group, starting with R-RB-2 (legal-entity scope), R-LN-5 (borrower/liability structure), R-LN-8 (approval authorities), R-PY-8/R-PY-9, R-AR-1/R-AR-2.
+
+## Pass 8 — Concept compliance, Pass 2: P-A money and access (branch `compliance-testing-pass`)
+
+Closes the P-A rows that can be implemented without inventing a policy value.
+Matrix (`docs/REQUIREMENTS_TRACEABILITY.md`) and `docs/requirements.json` updated:
+**50 COMPLETE AND TESTED, 44 COMPLETE NOT YET TESTED, 35 PARTIAL, 5 MISSING,
+2 DECISION NEEDED** (was 42 / 44 / 41 / 7 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Approval authorities enforced (R-LN-6, R-LN-8) | done | `approvalPlan()` in `server/src/services/loans.js` reads `loans.approval_authority`: one `credit_approver` to the credit limit, two distinct credit approvers to the committee limit, plus a `management` co-approval above it. Each approval stores `approval_steps.actor_role`; the same person cannot approve twice; a material change marks earlier approvals `superseded`. `CHK:loan_approval_authority`: `committee first=OperationsReview/1of2 repeatBlocked=true second=Approved managementTier afterCommittee=OperationsReview final=Approved/3of3`. Values still proposed (A-011, A-012). |
+| 2 | Borrower and liability structure recorded (R-LN-5) | done | Migration `0004_money_controls.sql`: `borrower_type` (group/member/joint), `borrower_person_id`, `liability_structure`. An application without a stated liability structure is refused, and a named member borrower must be an active member. `CHK:loan_borrower_structure`: `noLiability=true wrongBorrower=true recorded=joint/true`. |
+| 3 | Borrower verification before approval (R-LN-7) | done | The officer appraisal records `borrower_verified_by/at/ref`; `approve` refuses until it exists. `CHK:loan_borrower_structure`: `unverifiedApproveBlocked=true`. Guarantor threshold unchanged (A-010 value still proposed). |
+| 4 | Independent receipt evidence (R-PY-8) | done | `receipts.evidence_type`; a screenshot-only receipt is stored `pending_source_check` and is excluded from verification totals; a confirming receipt records `source_verified_by/at`. `CHK:receipt_source_evidence`: `screenshotStatus=pending_source_check verifyWithScreenshot=difference/0 statementStatus=confirmed statementSourceVerified=true verifyWithStatement=verified`. |
+| 5 | Repeated provider message deduplicated (R-PY-9) | done | `provider_events` keyed `(provider, provider_message_id)`; `POST /api/payments/provider-events` returns the stored event on redelivery. `CHK:provider_message_dedup`: `firstDuplicate=false secondDuplicate=true sameEvent=true stored=1`. |
+| 6 | Automated launch gate (R-LA-11) | done | `LAUNCH_GATE=1` in `server/scripts/system-checks.mjs`, set in `.github/workflows/verify.yml`: 14 named money/access checks must PASS. `launch gate: PASS (14 money and access checks)`; with an unmet id: `launch gate failed: not_a_check` `exit=1`. |
+| 7 | Re-run every suite | done | `IN-APP SYSTEM CHECKS: 39 passed, 0 failed, 39 total` (35 + 4 new); `NEGATIVE TESTS: 16 passed, 0 failed`; `npm test` `# tests 20 / # pass 20 / # fail 0`; demo-row safety `5→5, 19→19, 4→4, 14→14, 13→13`. CI floor raised to `MIN_SYSTEM_CHECKS: '39'`. |
+| 8 | Migration and schema snapshot | done | `server/migrations/0004_money_controls.sql`; `scripts/build-schema.sh` regenerated `server/src/schema.sql`; the sandbox database was upgraded in place with the same file (the preview `migrate` service applies `schema.sql` only on a fresh database). App-role privileges: `provider_events INSERT=t`, new columns `UPDATE/INSERT=t`. |
+| 9 | Preview step-up codes | done (config queued) | The preview API now runs with `OTP_ON_SCREEN=1` so a sandbox user can complete the step-up prompt (the SMS stub cannot deliver). Without it every sensitive action fails closed with `OTP_DELIVERY_UNAVAILABLE`. Config validation is queued; it is sandbox-only and must never be set in a deployed environment. |
+| 10 | Web client | done | Loans form asks for the borrower and liability structure; loan screen shows them, the verification, and "approvals recorded: n of m"; receipts form asks for the evidence type and warns that a screenshot alone stays pending. |
+
+**Not closed in this pass, with the reason:**
+
+- **R-RB-2** legal-entity scope — needs the A-001 decision (one entity vs several). Branch and group scopes are enforced and tested.
+- **R-AR-1** — a second Go backend and a Flutter client remain in the repository, unwired. Removing or archiving them is a repository decision, not a code fix.
+- **R-AR-2** — the ledger adapter is still a mock; a real Alogsys interface skeleton needs vendor endpoints (A-023).
+- **R-OF-4** — device drafts are plain `localStorage`; encrypting them is a client change to schedule with the offline work (P-B).
+- **R-SC-2 / R-LA-9** — a restore drill against real object storage and the offline age key cannot run in this sandbox.
+
+## Pass 9 — Concept compliance, Pass 2 continued: P-B workflows (branch `compliance-testing-pass`)
+
+Closes the P-B workflow rows that can be implemented without inventing a policy
+value. Matrix (`docs/REQUIREMENTS_TRACEABILITY.md`) and `docs/requirements.json`
+updated: **59 COMPLETE AND TESTED, 44 COMPLETE NOT YET TESTED, 26 PARTIAL,
+5 MISSING, 2 DECISION NEEDED** (was 50 / 44 / 35 / 5 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Meeting records its own secretary and chairperson (R-ME-1) | done | Migration `0005_workflow_gaps.sql`: `meetings.secretary_person_id`, `chairperson_person_id`; scheduling defaults to the group's leadership on the meeting date and refuses a person who is not an active member then. `CHK:meeting_officers_and_comments`: `secretary=Self-test Member B chairperson=Self-test Member A meetingComments=1`. |
+| 2 | Comments attach to a specific meeting (R-WF-6) | done | `comments.meeting_id`; `POST /comments` accepts `meetingId` and refuses a meeting of another group; `GET /meetings/:id` returns the meeting's comments; the meeting screen lists and posts them. `CHK:meeting_officers_and_comments`; `NEG:17` (other group's meeting: 404 hidden by RLS, own meeting: 201). |
+| 3 | Authorised signatories evidence required at submission (R-LN-4) | done | `loan_applications.signatory_evidence_ref`; `submit` refuses without it; the application form uploads a third document. `CHK:loan_signatory_evidence`: `blocked=true afterEvidence=GroupAuthorised`; `NEG:18` submit refused `400 INVALID_INPUT Evidence of the authorised signatories is required before submission.` |
+| 4 | Responsible owner and pending requirements (R-LN-9) | done | `responsible_user_id` set at creation and at appraisal; `pendingRequirements()` computes what is still outstanding per status; the loan screen shows the owner and the list. `CHK:loan_offer_routing`: `pendingBefore=operations_review owner=true`. |
+| 5 | Affordability assessed; attendance alone never justifies lending (R-LN-11) | done | Appraisal records monthly income, obligations and a note; `affordabilityCheck()` enforces `loans.affordability_ratio` (A-043, 0.5); approval is refused without an assessment. `CHK:loan_affordability`: `tooLow=true appraised=OfficerAppraisal income=900000 obligations=100000 assessed=true owner=true attendanceOnlyBlocked=true`. |
+| 6 | Individual member history beside the group profile (R-LN-12) | done | `individualProfile()` returns the named borrower's attendance, membership, applications, completed cycles and open disputes; the loan decision screen shows both. `CHK:borrower_individual_profile`: `person=Self-test Member A attendance=75% groupAttendance=23.1% disputes=0 activeMembership=true`. |
+| 7 | Appraisal routes through Operations and delegated approval and records an offer (R-WF-13) | done | Approval routing now reads `loans.approval_authority` (Pass 2, R-LN-6); this pass proves the whole path to the recorded offer. `CHK:loan_offer_routing`: `ops=OperationsReview approved=Approved/1of1 offered=OfferIssued offeredAt=true`. |
+| 8 | Outstanding-information follow-ups (R-WF-16) | done | The escalation sweep now covers an application waiting on documents or borrower verification, with an owner and a deadline. `CHK:escalation_followups`: `outstanding=2 repeat=0 owner=true deadline=true` (the transaction is rolled back, so no task persists). |
+| 9 | Field-level conflict review instead of a silent overwrite (R-OF-3) | done | `idempotency_keys.payload` keeps the first request; a reused key with different details is refused with `fields` naming what differs, and the draft review shows them. `CHK:idempotency`: `mismatch fields=amount`; `NEG:6` shows the refusal message. |
+| 10 | Re-run every suite; raise the CI floors | done | `IN-APP SYSTEM CHECKS: 45 passed, 0 failed, 45 total`; `NEGATIVE TESTS: 18 passed, 0 failed`; demo-row safety `5→5, 19→19, 4→4, 14→14, 13→13`; `MIN_SYSTEM_CHECKS: '45'`, `MIN_NEGATIVE_TESTS: '18'`. |
+| 11 | Migration and schema snapshot | done | `server/migrations/0005_workflow_gaps.sql`; `scripts/build-schema.sh` regenerated `server/src/schema.sql`; `npm run migrate` → `migrations complete: 5 applied, 5 total`. |
+
+**Not closed in this pass, with the reason:**
+
+- **R-ID-2** — a second Go backend and a Flutter client remain in the repository, unwired. Removing or archiving them is a repository decision, not a code fix.
+- **R-LA-10** weak-network workflows — no throttled-network run is possible in this sandbox; recorded for the device test round.
+- **R-AT-2** — lateness/excused defaults are still proposed values (A-002/A-003); the policy switch has no automated test yet.
+
+Resume point: Pass 3 (an automated test for every function), starting with the
+P-C reports/UI rows (R-DB-1, R-DB-4, R-DB-5, R-DB-6, R-DB-10, R-DB-12).
+
+## Pass 10 — Concept compliance, Pass 3 start: the P-C report cards (branch `compliance-testing-pass`)
+
+Closes the report rows that could be closed without inventing a policy value or a
+legal-entity model. Matrix (`docs/REQUIREMENTS_TRACEABILITY.md`) and
+`docs/requirements.json` updated: **62 COMPLETE AND TESTED, 44 COMPLETE NOT YET
+TESTED, 23 PARTIAL, 5 MISSING, 2 DECISION NEEDED** (was 59 / 44 / 26 / 5 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Platform validation: the meeting officers query | done | The database log's `could not determine data type of parameter $1` came from the intermediate query text (`$2`/`$3`) of the previous turn; the committed query takes two parameters and returns nulls safely. Live request as `admin@yopsa.demo`: `GET /api/meetings/d104291e-6d86-4772-bd0f-b5afe178d90c -> 200 {"secretary_name":null,"chairperson_name":null}`. |
+| 2 | Loans advanced: distinct loans in the period (R-DB-4) | done | `dashboard.js` counts `DISTINCT loan_id` over disbursements between `from` and the cut-off, with the product filter. `CHK:dashboard_reports`: `period=1/150000` for a loan with two tranches, `old=0/100000` for a tranche outside the period. |
+| 3 | Loans advanced value: each tranche once, capped (R-DB-5) | done | Per-loan tranche total in the period is summed as `LEAST(approved amount, tranche total)`; 100000 + 160000 on a 150000 loan reports 150000. |
+| 4 | Outstanding at the as-of date (R-DB-6) | done (still PARTIAL) | `cards.outstandingAtCutoff` sums the ledger schedule's unpaid installments due on or before the cut-off: `asOf=80000/0` (today vs eleven days earlier). The mock schedule has no principal/interest split (R-AR-2). |
+| 5 | Cut-off and filters on the report cards (R-DB-1, R-DB-10) | done (R-DB-1 PARTIAL, R-DB-10 PARTIAL) | Groups count only when created by the cut-off (`cutoffGroups=0` for a group created later); `active` shown; district (`district=2/0`) and product (`product=1/0`) filters; `from`/`to` bound the loan, flow, receipt and arrears cards. Entity filter stays missing (A-001); the status breakdown is current status (no status history). |
+| 6 | Every card drills down and exports (R-DB-12) | done | `drilldown()` now also covers `outstandingPrincipal`, `totalPayable` and `topTen`; the route's card enum and the audited CSV export accept the same eight cards; the screen opens every card and exports the open one. `CHK:dashboard_reports`: `drill=1/1/1/1`. |
+| 7 | Report test in the check suite | done | New `CHK:dashboard_reports` builds two loans, a ledger schedule and a later-created group, then asserts the period, cut-off, district, product, as-of and drill-down figures. `IN-APP SYSTEM CHECKS: 46 passed, 0 failed, 46 total`; CI floor raised to `MIN_SYSTEM_CHECKS: '46'`. |
+| 8 | Re-run every suite | done | `NEGATIVE TESTS: 18 passed, 0 failed`; `npm test` `# tests 20 / # pass 20 / # fail 0`; demo-row safety `5→5, 19→19, 4→4, 14→14, 13→13`. |
+| 9 | Self-test cleanup race | done | The hourly escalation sweep can hand a self-test officer a follow-up task while a run is in progress, which blocked the user delete; cleanup now removes tasks owned by the run's users first. `cleanup … All self-test rows removed`. |
+
+**Not closed in this pass, with the reason:**
+
+- **R-DB-1** — no group-status history table exists, so the status breakdown is the current status, not the status at the cut-off.
+- **R-DB-6** — the mock ledger schedule stores one installment amount per due date without a principal/interest split; the real ledger adapter is R-AR-2.
+- **R-DB-10** — the entity filter needs the legal-entity model (A-001).
+
+Resume point: Pass 3 continued — the remaining P-C rows (R-DB-3 gender totals,
+R-DB-7, R-DB-8, R-DB-11) and then the P-D/P-E rows that still read COMPLETE NOT
+YET TESTED, each with an automated test.
+
+## Pass 11 — Concept compliance, Pass 4 start: the remaining P-C report cards (branch `compliance-testing-pass`)
+
+Closes four more report rows, each with an automated assertion in the existing
+`CHK:dashboard_reports` check. Matrix and `docs/requirements.json` updated:
+**66 COMPLETE AND TESTED, 41 COMPLETE NOT YET TESTED, 22 PARTIAL, 5 MISSING,
+2 DECISION NEEDED** (was 62 / 44 / 23 / 5 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Platform validation: the reported service errors | done | Both were from earlier turns and are gone: no `error`/`fatal` line in the api log for the last 60 minutes, the hourly escalation sweep now logs `scheduled job ok` with every counter at 0 or its expected value, and the meeting officers query takes two parameters and returns nulls safely (`GET /api/meetings/:id` 200). |
+| 2 | R-DB-3 gender totals reconcile | done | The check gives the four fixture members one of Female, Male, Other and NotStated and asserts the card's four categories sum to `members.people` and match the member drill-down row for row: `gender=Female=1,Male=1,Other=1,NotStated=4 of 7`. The app's own member add/edit routes enforce that enum (`routes/groups.js`). |
+| 3 | R-DB-7 total payable shown separately | done | `payable=150000+15000+5000=170000`, principal equal to `outstandingPrincipal`, and the drill-down returns the same three figures with their total. |
+| 4 | R-DB-8 arrears and collections | done | `due=80000/overdue=40000`, `receipts=485000/485000`, `unallocated=390000/390000`, `failures=1/1`, `verifiedVsPosted=2/0`: each card figure is recomputed from the receipt, allocation, exception and submission rows it derives from, and a confirmed receipt plus a part-allocation moves the collections card by exactly 40000 and 25000. |
+| 5 | R-DB-11 refresh, cut-off and reconciliation status | done | `meta=2026-12-11:attention/reconciled refreshed=true`: the refresh time falls inside the request, the cut-off echoes today and an earlier date, the status is `attention` while an exception is open and `reconciled` on a branch with none. |
+| 6 | Re-run every suite | done | `IN-APP SYSTEM CHECKS: 46 passed, 0 failed, 46 total`; `NEGATIVE TESTS: 18 passed, 0 failed` (demo rows unchanged: 5→5, 19→19, 4→4, 14→14, 13→13); `npm test` `# tests 20 / # pass 20 / # fail 0`. |
+| 7 | Matrix and counts | done | Four rows moved to COMPLETE AND TESTED; the "not yet tested" bullets for them removed and both section headings and the counts table brought in line with the rows. |
+
+**Not closed in this pass, with the reason:**
+
+- **R-DB-1** — no group-status history table, so the status breakdown is the current status, not the status at the cut-off.
+- **R-DB-6** — the mock ledger schedule has no principal/interest split per installment (R-AR-2).
+- **R-DB-10** — the entity filter needs the legal-entity model (A-001).
+- **R-DB-7** — the interest and fees proved here are the ledger adapter's own recognised columns; a real Alogsys adapter is still R-AR-2.
+
+Resume point: Pass 4 — the remaining P-C rows are the three above, then the
+COMPLETE NOT YET TESTED rows in P-A/P-B/P-D that still need a named test, then the
+final compliance report.
+
+## Pass 12 — Concept compliance, Pass 4 continued: the remaining untested rows (branch `compliance-testing-pass`)
+
+Twenty rows that were implemented but unproven now carry a named automated test,
+and two gaps the tests exposed were fixed. Matrix and `docs/requirements.json`
+updated: **86 COMPLETE AND TESTED, 21 COMPLETE NOT YET TESTED, 22 PARTIAL,
+5 MISSING, 2 DECISION NEEDED** (was 66 / 41 / 22 / 5 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | R-WF-10 gap: a difference was visible but not assigned | fixed | `verifySubmission` (server/src/services/payments.js) now creates one open task and one notification for the group's verifier — owner, deadline (+2 days) and dedupe keys `difference:<submission>` / `difference-notify:<submission>`. `CHK:difference_assigned`: `difference=-30000 status=difference/-30000 repeat=difference tasks=1 owner=set ownerIsVerifier=true notSubmitter=true open=open deadline=true notifications=1 notifyOwner=true`. |
+| 2 | R-WF-11 gap: an entry never read Disputed | fixed | `memberPaymentView` (server/src/services/payments.js) puts an open dispute on the entry first in the chip: `chips=Pending->Verified->Disputed->Verified`. The entry's own status machine is untouched, so a resolved dispute simply falls back to the entry's real status. |
+| 3 | R-GT-1 / R-GT-3 group types and label | done | New `CHK:group_types_and_label`: all five types configured and usable, an unknown type refused, and a new SACCO group is `Draft` with `registration_evidence_status=NotProvided`. |
+| 4 | R-PY-4 / R-WF-11 stored payment record and member view | done | New `CHK:payment_record_and_member_view`: category, member, amount, collection date, receipt date, source reference, destination, channel and evidence asserted from the stored rows; chips `Pending->Verified->Disputed->Verified` across submit, post, dispute and resolution. |
+| 5 | R-LN-13 / R-RK-6 ranking labels | done | New `CHK:ranking_labels`: no key matching /credit/i anywhere in the ranking payload, and the label reads "Internal operational ranking — not a credit score, public endorsement or loan approval." |
+| 6 | R-WF-5, R-WF-7, R-RB-5, R-ME-3, R-AT-4 meeting flow | done | New `WF:1` over real HTTP: schedule → open → self check-in (`method=self`) → assisted check-in (`method=assisted`, acting secretary, confirmation method; without it 400) → image upload refused by `photos.enabled=false` → document without consent 400 → minutes → confirm register → check-in refused → close → amendment keeps the original minutes and the reason, self-approval 403, an officer's approval applies it and records reviewer and time. |
+| 7 | R-WF-3 duplicate people | done | New `WF:2`: a person registered in another group returns `409` with `details.code=DUPLICATE_MEMBER`, the existing group name and its obligation status, and no second membership is created. |
+| 8 | R-CM-2 / R-AT-4 / R-WF-11 confidential dispute | done | New `WF:3`: the member and the assigned reviewer see the dispute; the group treasurer and another member do not; the member's entry reads `Disputed` while it is open and returns to `Pending` once resolved; the row keeps the original value, reason, reviewer and resolution time. |
+| 9 | R-MD-5, R-LE-2, R-LE-3, R-LE-4, R-WF-15 learning | done | New `WF:4`: content owner, language, version and review date stored; lesson assigned to the group and reachable by the member; `opened` sets `opened_at` with `completed_at` null, `completed` keeps both; the member's overdue installments are identical before and after (`arrears=2->2`). |
+| 10 | R-WF-18 follow-up owner and deadline | done | Already proven by `CHK:escalation_followups` (owner, deadline, no duplicate on a second sweep); `createTask`/`notify` refuse a missing owner or deadline. Row moved to COMPLETE AND TESTED. |
+| 11 | Re-run every suite | done | `IN-APP SYSTEM CHECKS: 50 passed, 0 failed, 50 total` (launch gate: PASS, 14 checks); `NEGATIVE TESTS: 18 passed, 0 failed`; `WORKFLOW TESTS: 5 passed, 0 failed` (4 tests + cleanup); `npm test` `# tests 20 / # pass 20 / # fail 0`. Demo rows unchanged in every suite (5, 19, 4, 14, 13). |
+| 12 | CI floors and matrix | done | `.github/workflows/verify.yml`: `MIN_SYSTEM_CHECKS: '50'`, new `MIN_WORKFLOW_TESTS: '4'` and a Workflow tests step; `scripts/system-checks.mjs` default floor 50. Twenty rows moved, their "not yet tested" bullets removed, counts and test-id vocabulary updated. |
+
+**Not closed in this pass, with the reason:**
+
+- The 21 rows still COMPLETE NOT YET TESTED are the remaining P-A/P-B/P-C/P-D
+  items that need either a policy value or a narrower test (role-by-role screen
+  matrix, offline draft sync, backups in CI, private attachment encryption
+  proof, group set-up as one path, and the P-D handover documents).
+- **R-DB-1, R-DB-6, R-DB-10** remain as recorded in Pass 11 (status history,
+  ledger principal/interest split, legal-entity model).
+- The 5 MISSING rows are unchanged: **R-LA-10** (usable weak-network workflows),
+  **R-SM-1** (success measures admin report), **R-OP-3** (Google Play policy
+  register), **R-OP-4** (role-based user guides) and **R-SM-2** (launch
+  acceptance checklist with sign-off).
+
+## Pass 13 — test-only session on PR #27 (branch `resume-tests`)
+
+Read-only grounding, then tests. No application behaviour was changed.
+
+| # | Step | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Branch and PR checked | done | `resume-tests` at `0e32df5`, 6 ahead / 0 behind `origin/main`, clean tree, `MERGEABLE`; no merge with main needed. All CI checks on `0e32df5` `SUCCESS`. |
+| 2 | Test inventory written | done | `docs/TEST_INVENTORY.md`: every test asset opened, commands, assertion lines, fixtures, conventions. Counts: 50 system checks, 18 negative tests, 5 workflow tests (4 flows + cleanup), 20 unit tests, 2 database-proof scripts. |
+| 3 | Baseline suites run here | done | `# tests 20 / # pass 20 / # fail 0`; `50 passed, 0 failed, 50 total`; `18 passed, 0 failed`; `5 passed, 0 failed`; db proofs as `pamoja_app` 10 expected refusals; owner-trigger proof 3 refusals. Demo rows unchanged in every suite. |
+| 4 | Harness defect found and fixed | done | `server/scripts/workflow-tests.mjs` exited 0 with no output when its owner connection failed. Fixed (`ownerConnected` guard); malformed URL now `FAIL test harness … EXIT=1`, real URL `5 passed, 0 failed EXIT=0`. Recorded as D-001 in `docs/DEFECTS.md`. |
+| 5 | Resume state written | done | `docs/RESUME_STATE.md`: PR summary, nine-area status, next steps, discrepancies (counts, missing acceptance script, ten vs nine roles, Go vs Node RBAC). |
+| 6 | Area 1 function inventory | done (generator), coverage gap measured | `scripts/function-inventory.mjs` reads the source and writes `docs/FUNCTION_INVENTORY.md`: 126 API routes, 17 client routes, 2 jobs, 15 triggers, 2 policies in the snapshot, 3 adapters. `--check` reports **92 routes with no test, 6 screens with no end-to-end step, 1 job with no run test**; `docs/function-inventory-baseline.json` records those 99 gaps as a ratchet, so the check fails only when a route, screen or job is added without a test (`--update-baseline` records deliberate debt). Wired into `.github/workflows/verify.yml` as the `inventory` job. |
+| 7 | Areas 2–9 | NOT STARTED | No per-route role matrix, no browser suite, no k6/accessibility/restore run, no report. Resume from area 2 in `docs/RESUME_STATE.md`. |
+
+**Resume point:** area 2 (per-route endpoint tests), then area 3, then the
+browser and non-functional areas. The inventory `--check` stays red until those
+tests exist; that is the intended signal.

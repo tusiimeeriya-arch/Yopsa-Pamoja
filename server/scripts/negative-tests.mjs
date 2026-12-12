@@ -110,10 +110,11 @@ async function main() {
   const officer2 = client(await login('officer2@yopsa.demo'));
   const manager = client(await login('manager@yopsa.demo'));
   const admin = client(await login('admin@yopsa.demo'));
+  const chair = client(await login('chair@yopsa.demo'));
 
   // One-time codes requested during this run are test artefacts. Only rows for
   // the accounts these tests drive, created after the run started, are removed.
-  const otpUsers = ['member', 'member2', 'treasurer', 'verifier', 'approver', 'officer', 'admin']
+  const otpUsers = ['member', 'member2', 'treasurer', 'verifier', 'approver', 'officer', 'admin', 'chair']
     .map((name) => users[`${name}@yopsa.demo`]);
   cleanup.push(['DELETE FROM otp_codes WHERE user_id = ANY($1::uuid[]) AND created_at >= $2', [otpUsers, STARTED_AT]]);
 
@@ -448,6 +449,42 @@ async function main() {
     (named && refused ? pass : fail)("Africa's Talking without an API key fails closed",
       `named the missing variable: ${named} | refused before recording: ${refused} | output: ${output.trim().slice(0, 120)}`);
   }
+
+  // 17. A comment may belong to a meeting of the same group, never to another
+  //     group's meeting (R-WF-6).
+  {
+    const [ownMeeting] = await q('SELECT id FROM meetings WHERE group_id=$1 LIMIT 1', [g1.id]);
+    const [otherMeeting] = await q('SELECT id FROM meetings WHERE group_id=$1 LIMIT 1', [g2.id]);
+    const cross = await chair.post('/comments', { groupId: g1.id, meetingId: otherMeeting.id, body: 'Negative test cross-group comment' });
+    const own = await chair.post('/comments', { groupId: g1.id, meetingId: ownMeeting.id, body: 'Negative test meeting comment' });
+    const commentId = own.body?.comment?.id;
+    if (commentId) cleanup.push(['DELETE FROM comments WHERE id=$1', [commentId]]);
+    // Row-level security hides the other group's meeting from this caller, so
+    // the refusal is a 404; a visible cross-group meeting gets an explicit 400.
+    const ok = refused(cross) && own.status === 201 && own.body?.comment?.meeting_id === ownMeeting.id;
+    (ok ? pass : fail)("A meeting comment cannot be attached to another group's meeting",
+      `other group: ${describe(cross)} | own meeting: ${own.status} (meeting ${own.body?.comment?.meeting_id === ownMeeting.id})`);
+  }
+
+  // 18. A loan cannot be submitted without the authorised signatories evidence
+  //     (R-LN-4).
+  {
+    const created = await chair.post('/loans', {
+      groupId: g1.id, amount: 250000, termMonths: 6, purpose: 'Negative test signatory evidence', repaymentSource: 'Sales',
+      liabilityStructure: 'The group is jointly liable', resolutionRef: crypto.randomUUID(), quorumEvidenceRef: crypto.randomUUID(),
+      idempotencyKey: TAG + '-neg-signatory',
+    });
+    const loanId = created.body?.loan?.id;
+    if (loanId) {
+      cleanup.push(['DELETE FROM approval_steps WHERE loan_id=$1', [loanId]]);
+      cleanup.push(['DELETE FROM loan_applications WHERE id=$1', [loanId]]);
+    }
+    cleanup.push(['DELETE FROM idempotency_keys WHERE key=$1', [TAG + '-neg-signatory']]);
+    const submit = loanId ? await chair.post(`/loans/${loanId}/transition`, { action: 'submit' }) : { status: 0, body: null };
+    const ok = created.status === 201 && submit.status === 400 && /signator/i.test(submit.body?.error?.message || '');
+    (ok ? pass : fail)('Submitting without the authorised signatories evidence',
+      `created: ${created.status} | submit: ${describe(submit)}`);
+  }
 }
 
 async function run() {
@@ -499,7 +536,7 @@ async function run() {
   }
   console.log('='.repeat(100));
   // CI floor: a test may be added, but silently removing one must fail the run.
-  const MIN_TESTS = Number(process.env.MIN_NEGATIVE_TESTS || 15);
+  const MIN_TESTS = Number(process.env.MIN_NEGATIVE_TESTS || 18);
   if (results.length < MIN_TESTS) {
     console.error(`expected at least ${MIN_TESTS} negative tests, got ${results.length}`);
   }

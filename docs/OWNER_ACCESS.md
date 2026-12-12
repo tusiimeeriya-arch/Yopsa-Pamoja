@@ -16,6 +16,7 @@ itself. The owner role (`ADMIN_DATABASE_URL`) exists for setup and tooling only.
 | `server/scripts/purge-demo.mjs` | CLI demo purge, `--confirm "PURGE DEMO DATA"`. |
 | `server/scripts/system-checks.mjs` | CLI self-tests. Runs the checks in-process against the database, through `quiet-session.mjs`. |
 | `server/scripts/negative-tests.mjs` | Creates and removes its own fixtures as the owner role; its direct database probes use `quiet-session.mjs`. |
+| `server/scripts/workflow-tests.mjs` | Creates its demo person fixture as the owner role and removes every row it created by its own id. |
 | `server/scripts/quiet-session.mjs` | Builds the check connection string: owner URL, `role=pamoja_app`, `log_min_messages=fatal`. See below. |
 | `deploy/docker-compose.app.yml` | `seed` only. The `api` service is not given the owner URL. |
 

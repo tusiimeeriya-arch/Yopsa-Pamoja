@@ -1,0 +1,4 @@
+{
+  "description": "Tests that assert correct behaviour but currently fail because the application is missing or wrong. CI runs these in the non-blocking known-defects job. A test leaves this list only when it passes.",
+  "tests": []
+}

@@ -13,7 +13,7 @@ function fileToBase64(file) {
   });
 }
 
-const EMPTY = { groupId: '', product: 'group_loan', amount: '', purpose: '', termMonths: 12, repaymentSource: '', existingDebts: 0, cashFlow: '', memberAllocation: '', security: '', guarantees: '', guarantorPersonId: '', guarantorAmount: '', guarantorEvidence: '' };
+const EMPTY = { groupId: '', product: 'group_loan', amount: '', purpose: '', termMonths: 12, repaymentSource: '', existingDebts: 0, cashFlow: '', memberAllocation: '', security: '', guarantees: '', borrowerType: 'group', liabilityStructure: '', guarantorPersonId: '', guarantorAmount: '', guarantorEvidence: '' };
 
 export default function Loans() {
   const [data, setData] = useState(null);
@@ -53,16 +53,19 @@ export default function Loans() {
     try {
       const resolutionFile = e.target.resolution.files[0];
       const quorumFile = e.target.quorum.files[0];
-      if (!resolutionFile || !quorumFile) { toast('Attach the borrowing resolution and quorum evidence.', 'error'); setBusy(false); return; }
-      const [resDoc, qDoc] = await Promise.all([
+      const signatoriesFile = e.target.signatories.files[0];
+      if (!resolutionFile || !quorumFile || !signatoriesFile) { toast('Attach the borrowing resolution, quorum evidence and authorised signatories evidence.', 'error'); setBusy(false); return; }
+      const [resDoc, qDoc, sigDoc] = await Promise.all([
         fileToBase64(resolutionFile).then((p) => post(`/groups/${form.groupId}/documents`, { ...p, kind: 'other' })),
         fileToBase64(quorumFile).then((p) => post(`/groups/${form.groupId}/documents`, { ...p, kind: 'other' })),
+        fileToBase64(signatoriesFile).then((p) => post(`/groups/${form.groupId}/documents`, { ...p, kind: 'other' })),
       ]);
       const payload = {
         groupId: form.groupId, product: form.product, amount: Number(form.amount), purpose: form.purpose,
         termMonths: Number(form.termMonths), repaymentSource: form.repaymentSource, existingDebts: Number(form.existingDebts || 0),
         cashFlow: form.cashFlow, memberAllocation: form.memberAllocation, security: form.security, guarantees: form.guarantees,
-        resolutionRef: resDoc.file.id, quorumEvidenceRef: qDoc.file.id,
+        borrowerType: form.borrowerType, liabilityStructure: form.liabilityStructure,
+        resolutionRef: resDoc.file.id, quorumEvidenceRef: qDoc.file.id, signatoryEvidenceRef: sigDoc.file.id,
         guarantors: form.guarantorPersonId && form.guarantorAmount ? [{ personId: form.guarantorPersonId, amount: Number(form.guarantorAmount), evidenceRef: form.guarantorEvidence || 'Guarantee form' }] : [],
         idempotencyKey: crypto.randomUUID(),
       };
@@ -98,6 +101,8 @@ export default function Loans() {
         <form onSubmit={create}>
           <div className="form-grid">
             <Field label="Group" htmlFor="l-group"><select id="l-group" className="input" value={form.groupId} onChange={(e) => setForm((f) => ({ ...f, groupId: e.target.value }))} required>{data?.groups?.map((g) => <option key={g.id} value={g.id}>{g.name} · {g.type}</option>)}</select></Field>
+            <Field label="Borrower" htmlFor="l-borrower"><select id="l-borrower" className="input" value={form.borrowerType} onChange={(e) => setForm((f) => ({ ...f, borrowerType: e.target.value }))} required><option value="group">The group</option><option value="joint">The group with named members</option></select></Field>
+            <div className="full"><Field label="Liability structure (as stated in the group resolution)" htmlFor="l-liability"><textarea id="l-liability" className="input" value={form.liabilityStructure} onChange={(e) => setForm((f) => ({ ...f, liabilityStructure: e.target.value }))} required minLength={10} placeholder="For example: the group and the named members are jointly liable" /></Field></div>
             <Field label="Amount (UGX)" htmlFor="l-amount"><input id="l-amount" className="input" type="number" min="1" value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} required /></Field>
             <Field label="Term (months)" htmlFor="l-term"><input id="l-term" className="input" type="number" min="1" max="24" value={form.termMonths} onChange={(e) => setForm((f) => ({ ...f, termMonths: e.target.value }))} required /></Field>
             <Field label="Existing debts (UGX)" htmlFor="l-debts"><input id="l-debts" className="input" type="number" min="0" value={form.existingDebts} onChange={(e) => setForm((f) => ({ ...f, existingDebts: e.target.value }))} /></Field>
@@ -107,15 +112,16 @@ export default function Loans() {
             <Field label="Member allocation" htmlFor="l-alloc"><input id="l-alloc" className="input" value={form.memberAllocation} onChange={(e) => setForm((f) => ({ ...f, memberAllocation: e.target.value }))} /></Field>
             <Field label="Security" htmlFor="l-sec"><input id="l-sec" className="input" value={form.security} onChange={(e) => setForm((f) => ({ ...f, security: e.target.value }))} /></Field>
             <Field label="Guarantees" htmlFor="l-guar"><input id="l-guar" className="input" value={form.guarantees} onChange={(e) => setForm((f) => ({ ...f, guarantees: e.target.value }))} /></Field>
-            <div className="full"><h3 className="mt-2">Attachments</h3><p className="small muted">A borrowing resolution and quorum evidence are required before submission. Images or PDF, 5 MB each.</p></div>
+            <div className="full"><h3 className="mt-2">Attachments</h3><p className="small muted">The borrowing resolution, quorum evidence and authorised signatories evidence are required before submission. Images or PDF, 5 MB each.</p></div>
             <Field label="Borrowing resolution" htmlFor="l-resolution"><input id="l-resolution" name="resolution" className="input" type="file" accept="image/*,application/pdf" required /></Field>
             <Field label="Quorum evidence" htmlFor="l-quorum"><input id="l-quorum" name="quorum" className="input" type="file" accept="image/*,application/pdf" required /></Field>
+            <Field label="Authorised signatories evidence" htmlFor="l-signatories"><input id="l-signatories" name="signatories" className="input" type="file" accept="image/*,application/pdf" required /></Field>
             <div className="full"><h3 className="mt-2">Guarantor (required above UGX 500,000 at approval)</h3></div>
             <Field label="Guarantor" htmlFor="l-gperson"><select id="l-gperson" className="input" value={form.guarantorPersonId} onChange={(e) => setForm((f) => ({ ...f, guarantorPersonId: e.target.value }))}><option value="">None</option></select></Field>
             <Field label="Guarantee amount" htmlFor="l-gamount"><input id="l-gamount" className="input" type="number" min="0" value={form.guarantorAmount} onChange={(e) => setForm((f) => ({ ...f, guarantorAmount: e.target.value }))} /></Field>
           </div>
-          <div className="alert info small">Only the group chairperson or an authorised representative with valid leadership authority can bind the group. Approval is not disbursement.</div>
-          <div className="row end"><button type="button" className="btn btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn" disabled={busy || !form.groupId || !form.amount || !form.purpose}>{busy ? 'Creating…' : 'Create draft application'}</button></div>
+          <div className="alert info small">Only the group chairperson or an authorised representative with valid leadership authority can bind the group. The liability structure must be stated: a collective guarantee is never assumed. Approval is not disbursement.</div>
+          <div className="row end"><button type="button" className="btn btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn" disabled={busy || !form.groupId || !form.amount || !form.purpose || form.liabilityStructure.trim().length < 10}>{busy ? 'Creating…' : 'Create draft application'}</button></div>
         </form>
       </Modal>
     </div>
