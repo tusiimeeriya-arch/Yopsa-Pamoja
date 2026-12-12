@@ -30,6 +30,29 @@ Then, with `$C` standing for that same `docker compose …` prefix:
 password is the local development default in the compose file, not a secret.
 `$COMPOSE_FILE` is the environment's compose file for this stack.
 
+### Running them in the Base44 preview sandbox
+
+The environment repository ships a runner that builds the owner URL inside the
+API container, so no credential has to be typed or copied:
+
+```sh
+sh "$BASE44_CONFIG_ROOT/run-checks.sh" all      # unit, system, negative, workflow, proofs
+sh "$BASE44_CONFIG_ROOT/run-checks.sh" proofs   # one suite
+```
+
+Do not paste a connection URL copied from compose output or from this table's
+placeholders: the password in it reads as asterisks, and a copied placeholder
+makes PostgreSQL log `password authentication failed for user "pamoja"` and
+`expected SASL response, got message type 88`. That failure is a credential
+mistake in the command, not an application fault.
+
+Both check suites and both proof runs turn server-side error logging off for
+their own session (`server/scripts/quiet-session.mjs`,
+`PGOPTIONS="-c log_min_messages=fatal"`), so a clean run leaves no `ERROR` lines
+in `docker compose logs db` even though the proofs print refusals to psql. An
+`ERROR` line in the database log therefore means a run made before that was in
+place, or a real fault.
+
 The paths after `exec … api node` are **container-relative**: `/workspace` is
 the repository's `server/` directory, so `scripts/system-checks.mjs` is
 `server/scripts/system-checks.mjs` in the checkout, and `test/password.test.js`
