@@ -30,7 +30,7 @@ export default function Home() {
         else if (d.type === 'comment') await post('/comments', d.payload);
         removeDraft(user.id, d.id);
       } catch (err) {
-        if (err.status === 409) updateDraft(user.id, d.id, { status: 'review', error: err.message });
+        if (err.status === 409) updateDraft(user.id, d.id, { status: 'review', error: err.message, fields: err.details?.fields || [] });
         else updateDraft(user.id, d.id, { error: err.message });
       }
     }
@@ -66,7 +66,7 @@ export default function Home() {
                   <span><span className="chip pending">Pending sync</span> {d.label || d.type}</span>
                   <button className="link-btn" onClick={() => removeDraft(user.id, d.id)}>Discard</button>
                 </div>
-                {d.status === 'review' && <div className="error-text mt-1">Needs review: {d.error}</div>}
+                {d.status === 'review' && <div className="error-text mt-1">Needs review: {d.error}{d.fields?.length ? ` Conflicting fields: ${d.fields.join(', ')}.` : ''}</div>}
                 {d.error && d.status !== 'review' && <div className="error-text mt-1">{d.error}</div>}
               </div>
             ))}

@@ -9,6 +9,9 @@ import { createTask, groupMembers, groupOr404, membershipAt, notify } from './co
 import { hasRole, requireGroupRole, requireRole } from '../authz.js';
 
 const CATEGORIES = ['loan_repayment', 'savings', 'shares', 'fines', 'subscriptions', 'social_fund', 'other'];
+// R-PY-8: only independent source evidence confirms a receipt. A screenshot on
+// its own does not, so it stays pending until the statement is checked.
+const EVIDENCE_TYPES = ['bank_statement', 'mobile_money_statement', 'provider_receipt', 'deposit_slip', 'screenshot', 'other'];
 
 export async function recordPaymentEntry(caller, input) {
   return tx(async (client) => {
@@ -95,19 +98,25 @@ export async function recordReceipt(caller, input) {
     const sourceRef = str(input.sourceRef, 'Source reference', { max: 120 });
     const destination = str(input.destination, 'Destination', { max: 120 });
     const channel = oneOf(input.channel || 'bank', ['bank', 'cash', 'mobile_money'], 'Channel');
+    const evidenceType = oneOf(input.evidenceType || 'other', EVIDENCE_TYPES, 'Evidence type');
     const evidenceRef = str(input.evidenceRef, 'Evidence reference', { max: 200 });
     const submissionId = input.submissionId ? str(input.submissionId, 'Submission', { max: 60 }) : null;
+    // A screenshot alone is not independent evidence: the receipt is stored but
+    // stays unconfirmed, so it can never settle a submission on its own.
+    const confirmed = evidenceType !== 'screenshot';
     return withIdempotency(client, caller, input.idempotencyKey, 'recordReceipt', {
-      groupId: group.id, amount: value, receiptDate, sourceRef, channel, submissionId,
+      groupId: group.id, amount: value, receiptDate, sourceRef, channel, evidenceType, submissionId,
     }, async () => {
       const r = await client.query(
-        `INSERT INTO receipts (group_id, submission_id, amount, receipt_date, source_ref, destination, channel, evidence_ref, recorded_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-        [group.id, submissionId, value, receiptDate, sourceRef, destination, channel, evidenceRef, caller.user.id],
+        `INSERT INTO receipts (group_id, submission_id, amount, receipt_date, source_ref, destination, channel, evidence_ref,
+           evidence_type, status, source_verified_by, source_verified_at, recorded_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+        [group.id, submissionId, value, receiptDate, sourceRef, destination, channel, evidenceRef,
+          evidenceType, confirmed ? 'confirmed' : 'pending_source_check', confirmed ? caller.user.id : null, confirmed ? new Date() : null, caller.user.id],
       );
       await writeAudit(client, caller, {
         action: 'receipt.record', entity: 'Receipt', entityId: r.rows[0].id,
-        after: { amount: value, channel, sourceRef }, scopeType: 'Group', scopeId: group.id,
+        after: { amount: value, channel, sourceRef, evidenceType, status: r.rows[0].status }, scopeType: 'Group', scopeId: group.id,
       });
       return { receipt: r.rows[0] };
     });
@@ -134,6 +143,27 @@ export async function verifySubmission(caller, input) {
         action: 'submission.verify_blocked', entity: 'GroupSubmission', entityId: sub.id,
         after: { submitted, received, difference }, scopeType: 'Group', scopeId: group.id,
         reason: 'Submitted total does not match confirmed receipts.',
+      });
+      // R-WF-10: the discrepancy stays visible and assigned. One open task and
+      // one notification, both with an owner and a deadline; the dedupe keys
+      // keep a repeated verification from piling up duplicates.
+      const owner = (await client.query(
+        `SELECT ra.user_id FROM role_assignments ra WHERE ra.role='verifier' AND ra.status='active'
+           AND (ra.scope_type='Org' OR ra.scope_id=$1 OR ra.scope_id=$2) AND ra.user_id <> $3
+         ORDER BY ra.scope_type='Group' DESC LIMIT 1`,
+        [group.branch_id, group.id, sub.submitted_by],
+      )).rows[0]?.user_id || caller.user.id;
+      const deadline = addDays(today(), 2);
+      const label = `UGX ${Math.abs(difference).toLocaleString()} ${difference < 0 ? 'short' : 'over'}`;
+      await createTask(client, {
+        title: `Resolve the ${label} on submission ${sub.id}`,
+        ownerUserId: owner, deadline, linkedEntity: 'GroupSubmission', linkedId: sub.id,
+        dedupeKey: `difference:${sub.id}`,
+      });
+      await notify(client, {
+        userId: owner, title: 'Payment difference to resolve',
+        body: `The submitted total does not match confirmed receipts: ${label}.`,
+        deadline, dedupeKey: `difference-notify:${sub.id}`,
       });
       return { status: 'difference', submitted, received, difference, message: `Received is UGX ${Math.abs(difference).toLocaleString()} ${difference < 0 ? 'short' : 'over'}. Full verification is blocked until this is resolved.` };
     }
@@ -312,12 +342,35 @@ export async function approveCorrection(caller, input) {
   });
 }
 
+/**
+ * R-PY-9: an inbound bank or mobile-money message is recorded once. The
+ * provider's own message id is the key, so a repeated delivery — device retry
+ * or provider redelivery — returns the original event instead of posting again.
+ */
+export async function recordProviderEvent(caller, input) {
+  requireRole(caller, ['verifier', 'it_admin']);
+  const provider = oneOf(input.provider, ['bank', 'mobile_money'], 'Provider');
+  const messageId = str(input.providerMessageId, 'Provider message id', { max: 200 });
+  const payload = input.payload && typeof input.payload === 'object' ? input.payload : {};
+  const inserted = (await q(
+    `INSERT INTO provider_events (provider, provider_message_id, payload) VALUES ($1,$2,$3)
+     ON CONFLICT (provider, provider_message_id) DO NOTHING RETURNING *`,
+    [provider, messageId, payload],
+  )).rows[0];
+  if (inserted) return { duplicate: false, event: inserted };
+  const existing = (await q('SELECT * FROM provider_events WHERE provider=$1 AND provider_message_id=$2', [provider, messageId])).rows[0];
+  return { duplicate: true, event: existing };
+}
+
 export async function memberPaymentView(caller) {
   const person = (await q('SELECT * FROM persons WHERE linked_user_id=$1', [caller.user.id])).rows[0];
   if (!person) return [];
   return (await q(
     `SELECT e.id, e.amount, e.category, e.collection_date, g.name AS group_name,
        CASE
+         -- R-WF-11: a member sees an entry as Disputed while their own open
+         -- dispute on it stands, whatever the entry's workflow status is.
+         WHEN EXISTS (SELECT 1 FROM disputes d WHERE d.kind='payment' AND d.entity='PaymentEntry' AND d.entity_id=e.id AND d.status='open') THEN 'Disputed'
          WHEN e.status='draft' THEN 'Pending'
          WHEN e.status='locked' AND s.status='posting_pending' THEN 'Posting pending'
          WHEN e.status='locked' THEN 'Pending'

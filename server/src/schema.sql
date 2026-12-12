@@ -1013,3 +1013,139 @@ REVOKE DELETE, TRUNCATE ON users, persons, groups, memberships, role_assignments
 -- the default (false) and the application clears it after a successful change.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false;
 
+-- ===== 0004_money_controls.sql =====
+-- 0004_money_controls.sql — closes the P-A money/access gaps from the concept
+-- traceability matrix (docs/REQUIREMENTS_TRACEABILITY.md):
+--   R-LN-5  the agreement records the actual borrower and liability structure
+--   R-LN-7  borrower verification is recorded before approval
+--   R-LN-6  committee decisions need several approvers, each role recorded
+--   R-PY-8  receipt evidence is typed; a screenshot alone never confirms
+--   R-PY-9  inbound provider messages are deduplicated by provider message id
+
+-- R-LN-5 / R-LN-7: borrower identity, liability basis and verification.
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS borrower_type text NOT NULL DEFAULT 'group';
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS borrower_person_id uuid REFERENCES persons(id);
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS liability_structure text;
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS borrower_verified_by uuid REFERENCES users(id);
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS borrower_verified_at timestamptz;
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS borrower_verification_ref text;
+
+ALTER TABLE loan_applications DROP CONSTRAINT IF EXISTS loan_borrower_type_check;
+ALTER TABLE loan_applications ADD CONSTRAINT loan_borrower_type_check
+  CHECK (borrower_type IN ('group', 'member', 'joint'));
+
+-- R-LN-6: record which role gave each approval, so a committee decision can
+-- prove it was not one person approving twice.
+ALTER TABLE approval_steps ADD COLUMN IF NOT EXISTS actor_role text;
+
+-- R-PY-8: evidence type. A screenshot on its own is not independent source
+-- evidence, so a screenshot-only receipt stays unconfirmed.
+ALTER TABLE receipts ADD COLUMN IF NOT EXISTS evidence_type text NOT NULL DEFAULT 'other';
+ALTER TABLE receipts ADD COLUMN IF NOT EXISTS source_verified_by uuid REFERENCES users(id);
+ALTER TABLE receipts ADD COLUMN IF NOT EXISTS source_verified_at timestamptz;
+
+ALTER TABLE receipts DROP CONSTRAINT IF EXISTS receipts_evidence_type_check;
+ALTER TABLE receipts ADD CONSTRAINT receipts_evidence_type_check
+  CHECK (evidence_type IN ('bank_statement', 'mobile_money_statement', 'provider_receipt', 'deposit_slip', 'screenshot', 'other'));
+
+-- R-PY-9: a repeated provider message (bank or mobile-money notification) is
+-- stored once. The unique key is the provider's own message id.
+CREATE TABLE IF NOT EXISTS provider_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider text NOT NULL,
+  provider_message_id text NOT NULL,
+  payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (provider, provider_message_id)
+);
+
+-- ===== 0005_workflow_gaps.sql =====
+-- 0005_workflow_gaps.sql — closes the P-B workflow gaps from the concept
+-- traceability matrix (docs/REQUIREMENTS_TRACEABILITY.md):
+--   R-ME-1  a meeting records its own secretary and chairperson
+--   R-WF-6  comments can be attached to a specific meeting
+--   R-LN-4  authorised-signatory evidence is attached and required at submit
+--   R-LN-9  a loan application has a responsible owner
+--   R-LN-11 affordability is assessed on record before approval
+--   R-OF-3  a conflicting retry reports which fields conflict
+
+-- R-ME-1: the meeting's own officers, not only the group's current leadership.
+ALTER TABLE meetings ADD COLUMN IF NOT EXISTS secretary_person_id uuid REFERENCES persons(id);
+ALTER TABLE meetings ADD COLUMN IF NOT EXISTS chairperson_person_id uuid REFERENCES persons(id);
+
+-- R-WF-6: a comment may belong to a meeting as well as to a group.
+ALTER TABLE comments ADD COLUMN IF NOT EXISTS meeting_id uuid REFERENCES meetings(id);
+CREATE INDEX IF NOT EXISTS idx_comments_meeting ON comments(meeting_id);
+
+-- R-LN-4: the authorised signatories' evidence is its own document.
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS signatory_evidence_ref text;
+
+-- R-LN-9: one named owner is responsible for moving the application forward.
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS responsible_user_id uuid REFERENCES users(id);
+
+-- R-LN-11: affordability is a recorded assessment, not an opinion.
+-- attendance alone is never a reason to lend (docs/ASSUMPTIONS.md A-043).
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS monthly_income bigint;
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS monthly_obligations bigint;
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS affordability_assessed_by uuid REFERENCES users(id);
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS affordability_assessed_at timestamptz;
+ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS affordability_note text;
+
+ALTER TABLE loan_applications DROP CONSTRAINT IF EXISTS loan_monthly_income_check;
+ALTER TABLE loan_applications ADD CONSTRAINT loan_monthly_income_check
+  CHECK (monthly_income IS NULL OR monthly_income >= 0);
+ALTER TABLE loan_applications DROP CONSTRAINT IF EXISTS loan_monthly_obligations_check;
+ALTER TABLE loan_applications ADD CONSTRAINT loan_monthly_obligations_check
+  CHECK (monthly_obligations IS NULL OR monthly_obligations >= 0);
+
+-- R-OF-3: keep the request payload so a conflicting retry can show which
+-- fields differ instead of only saying that something differs.
+ALTER TABLE idempotency_keys ADD COLUMN IF NOT EXISTS payload jsonb;
+
+-- ===== 0006_meeting_officers_backfill.sql =====
+-- 0006_meeting_officers_backfill.sql — R-ME-1 for meetings recorded before the
+-- field existed. The meeting's secretary and chairperson defaulted to the
+-- group's leadership on the meeting date; this fills that in for history so the
+-- stored record is real, not blank. New meetings set it at scheduling time.
+
+UPDATE meetings m
+   SET secretary_person_id = COALESCE(m.secretary_person_id, (
+         SELECT l.person_id FROM leaderships l
+          WHERE l.group_id = m.group_id AND l.position = 'secretary'
+            AND l.effective_from <= m.scheduled_for::date
+            AND (l.effective_to IS NULL OR l.effective_to >= m.scheduled_for::date)
+          ORDER BY l.effective_from DESC LIMIT 1))
+ WHERE m.secretary_person_id IS NULL;
+
+UPDATE meetings m
+   SET chairperson_person_id = COALESCE(m.chairperson_person_id, (
+         SELECT l.person_id FROM leaderships l
+          WHERE l.group_id = m.group_id AND l.position = 'chairperson'
+            AND l.effective_from <= m.scheduled_for::date
+            AND (l.effective_to IS NULL OR l.effective_to >= m.scheduled_for::date)
+          ORDER BY l.effective_from DESC LIMIT 1))
+ WHERE m.chairperson_person_id IS NULL;
+
+-- ===== 0007_meeting_officers_fallback.sql =====
+-- 0007_meeting_officers_fallback.sql — R-ME-1, second step. Where no dated
+-- leadership record covers the meeting date (a scheduled future meeting, or a
+-- group whose leadership ended), record the group's current leadership instead
+-- of leaving the meeting without officers. New meetings use the same fallback
+-- in the scheduling route.
+
+UPDATE meetings m
+   SET secretary_person_id = (
+         SELECT l.person_id FROM leaderships l
+          WHERE l.group_id = m.group_id AND l.position = 'secretary'
+            AND l.effective_from <= current_date AND (l.effective_to IS NULL OR l.effective_to >= current_date)
+          ORDER BY l.effective_from DESC LIMIT 1)
+ WHERE m.secretary_person_id IS NULL;
+
+UPDATE meetings m
+   SET chairperson_person_id = (
+         SELECT l.person_id FROM leaderships l
+          WHERE l.group_id = m.group_id AND l.position = 'chairperson'
+            AND l.effective_from <= current_date AND (l.effective_to IS NULL OR l.effective_to >= current_date)
+          ORDER BY l.effective_from DESC LIMIT 1)
+ WHERE m.chairperson_person_id IS NULL;
+

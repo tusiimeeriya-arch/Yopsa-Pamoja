@@ -21,7 +21,7 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
 router.get('/dashboard/drill', asyncHandler(async (req, res) => {
   const caller = requireCaller(req);
   if (!(hasRole(caller, ['management', 'auditor', 'field_officer', 'credit_approver', 'verifier', 'it_admin']))) throw forbidden();
-  const card = oneOf(req.query.card, ['groups', 'members', 'loansAdvanced', 'flows', 'arrears'], 'Card');
+  const card = oneOf(req.query.card, ['groups', 'members', 'loansAdvanced', 'flows', 'arrears', 'outstandingPrincipal', 'totalPayable', 'topTen'], 'Card');
   res.json({ rows: await drilldown(caller, card, req.query) });
 }));
 
@@ -29,7 +29,7 @@ router.get('/dashboard/export', asyncHandler(async (req, res) => {
   const caller = requireCaller(req);
   if (!(hasRole(caller, ['management', 'auditor', 'field_officer', 'credit_approver', 'verifier', 'it_admin']))) throw forbidden();
   await guardOtp(req, 'export');
-  const card = oneOf(req.query.card, ['groups', 'members', 'loansAdvanced', 'flows', 'arrears'], 'Card');
+  const card = oneOf(req.query.card, ['groups', 'members', 'loansAdvanced', 'flows', 'arrears', 'outstandingPrincipal', 'totalPayable', 'topTen'], 'Card');
   const rows = await drilldown(caller, card, req.query);
   await tx(async (client) => {
     await writeAudit(client, caller, { action: 'report.export', entity: 'Report', entityId: card, after: { rows: rows.length }, scopeType: 'Org', scopeId: 'org' });

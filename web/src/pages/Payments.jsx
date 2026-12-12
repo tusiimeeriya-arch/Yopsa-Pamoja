@@ -37,7 +37,7 @@ export default function Payments() {
   const [selected, setSelected] = useState(null);
   const [form, setForm] = useState({ memberPersonId: '', category: 'savings', amount: '', collectionDate: new Date().toISOString().slice(0, 10) });
   const [period, setPeriod] = useState({ periodStart: new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10), periodEnd: new Date().toISOString().slice(0, 10) });
-  const [receipt, setReceipt] = useState({ amount: '', receiptDate: new Date().toISOString().slice(0, 10), sourceRef: '', destination: 'Yopsa collection account', channel: 'bank', evidenceRef: '' });
+  const [receipt, setReceipt] = useState({ amount: '', receiptDate: new Date().toISOString().slice(0, 10), sourceRef: '', destination: 'Yopsa collection account', channel: 'bank', evidenceType: 'bank_statement', evidenceRef: '' });
   const [resolve, setResolve] = useState({ mode: 'receipt', amount: '', sourceRef: '', receiptDate: new Date().toISOString().slice(0, 10), destination: 'Yopsa collection account', evidenceRef: '', entryIds: [], reason: '' });
   const [correction, setCorrection] = useState({ entryId: '', field: 'amount', newValue: '', reason: '' });
   const online = navigator.onLine;
@@ -172,7 +172,9 @@ export default function Payments() {
             <Field label="Unique source reference" htmlFor="r-ref"><input id="r-ref" className="input" value={receipt.sourceRef} onChange={(e) => setReceipt((r) => ({ ...r, sourceRef: e.target.value }))} required /></Field>
             <Field label="Destination" htmlFor="r-dest"><input id="r-dest" className="input" value={receipt.destination} onChange={(e) => setReceipt((r) => ({ ...r, destination: e.target.value }))} required /></Field>
             <Field label="Channel" htmlFor="r-channel"><select id="r-channel" className="input" value={receipt.channel} onChange={(e) => setReceipt((r) => ({ ...r, channel: e.target.value }))}><option value="bank">Bank</option><option value="cash">Cash</option><option value="mobile_money">Mobile money</option></select></Field>
+            <Field label="Evidence type" htmlFor="r-evtype"><select id="r-evtype" className="input" value={receipt.evidenceType} onChange={(e) => setReceipt((r) => ({ ...r, evidenceType: e.target.value }))}><option value="bank_statement">Bank statement</option><option value="mobile_money_statement">Mobile money statement</option><option value="provider_receipt">Provider receipt</option><option value="deposit_slip">Deposit slip</option><option value="screenshot">Screenshot only</option><option value="other">Other</option></select></Field>
             <Field label="Evidence reference" htmlFor="r-evidence"><input id="r-evidence" className="input" value={receipt.evidenceRef} onChange={(e) => setReceipt((r) => ({ ...r, evidenceRef: e.target.value }))} required /></Field>
+            {receipt.evidenceType === 'screenshot' && <div className="full"><div className="alert warn small">A screenshot alone is not independent evidence. The receipt will be stored as pending until it is checked against a statement.</div></div>}
             <div className="full row end"><button className="btn" disabled={busy || !receipt.amount || !receipt.sourceRef || !receipt.evidenceRef}>{busy ? 'Saving…' : 'Record receipt'}</button></div>
           </form>
         </Card>
