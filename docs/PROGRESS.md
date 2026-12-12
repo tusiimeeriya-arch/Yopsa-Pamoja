@@ -275,3 +275,21 @@ updated: **86 COMPLETE AND TESTED, 21 COMPLETE NOT YET TESTED, 22 PARTIAL,
   **R-SM-1** (success measures admin report), **R-OP-3** (Google Play policy
   register), **R-OP-4** (role-based user guides) and **R-SM-2** (launch
   acceptance checklist with sign-off).
+
+## Pass 13 — test-only session on PR #27 (branch `resume-tests`)
+
+Read-only grounding, then tests. No application behaviour was changed.
+
+| # | Step | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Branch and PR checked | done | `resume-tests` at `0e32df5`, 6 ahead / 0 behind `origin/main`, clean tree, `MERGEABLE`; no merge with main needed. All CI checks on `0e32df5` `SUCCESS`. |
+| 2 | Test inventory written | done | `docs/TEST_INVENTORY.md`: every test asset opened, commands, assertion lines, fixtures, conventions. Counts: 50 system checks, 18 negative tests, 5 workflow tests (4 flows + cleanup), 20 unit tests, 2 database-proof scripts. |
+| 3 | Baseline suites run here | done | `# tests 20 / # pass 20 / # fail 0`; `50 passed, 0 failed, 50 total`; `18 passed, 0 failed`; `5 passed, 0 failed`; db proofs as `pamoja_app` 10 expected refusals; owner-trigger proof 3 refusals. Demo rows unchanged in every suite. |
+| 4 | Harness defect found and fixed | done | `server/scripts/workflow-tests.mjs` exited 0 with no output when its owner connection failed. Fixed (`ownerConnected` guard); malformed URL now `FAIL test harness … EXIT=1`, real URL `5 passed, 0 failed EXIT=0`. Recorded as D-001 in `docs/DEFECTS.md`. |
+| 5 | Resume state written | done | `docs/RESUME_STATE.md`: PR summary, nine-area status, next steps, discrepancies (counts, missing acceptance script, ten vs nine roles, Go vs Node RBAC). |
+| 6 | Area 1 function inventory | done (generator), coverage gap measured | `scripts/function-inventory.mjs` reads the source and writes `docs/FUNCTION_INVENTORY.md`: 126 API routes, 17 client routes, 2 jobs, 15 triggers, 2 policies in the snapshot, 3 adapters. `--check` reports **92 routes with no test, 6 screens with no end-to-end step, 1 job with no run test** and exits 1. Wired into `.github/workflows/verify.yml` as the `inventory` job. |
+| 7 | Areas 2–9 | NOT STARTED | No per-route role matrix, no browser suite, no k6/accessibility/restore run, no report. Resume from area 2 in `docs/RESUME_STATE.md`. |
+
+**Resume point:** area 2 (per-route endpoint tests), then area 3, then the
+browser and non-functional areas. The inventory `--check` stays red until those
+tests exist; that is the intended signal.

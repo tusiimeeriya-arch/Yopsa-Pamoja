@@ -139,6 +139,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  inventory:
+    # Fails when a route, a client screen or a scheduled job has no test.
+    # The committed docs/FUNCTION_INVENTORY.md must also match the source.
+    name: Function inventory — every route, screen and job has a test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Regenerate the inventory
+        run: node scripts/function-inventory.mjs
+      - name: The committed inventory matches the source
+        run: git diff --exit-code docs/FUNCTION_INVENTORY.md
+      - name: Every route, screen and job has a test
+        run: node scripts/function-inventory.mjs --check
+
   clock:
     name: Clock proof — ${{ matrix.direction }} ${{ matrix.days }}d
     runs-on: ubuntu-latest

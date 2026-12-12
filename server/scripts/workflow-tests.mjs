@@ -30,6 +30,10 @@ const SAFETY_QUERY = `SELECT
   (SELECT count(*)::int FROM role_assignments WHERE is_demo) AS demo_roles,
   (SELECT count(*)::int FROM audit_logs) AS audit_rows`;
 let safetyBefore = null;
+// A failed owner connection must be reported, not swallowed: the queries in the
+// finally block would otherwise wait on a client that never connected, the event
+// loop would drain, and the run would exit 0 with no output.
+let ownerConnected = false;
 
 function pass(name, detail) { results.push({ name, pass: true, detail }); }
 function fail(name, detail) { results.push({ name, pass: false, detail }); }
@@ -68,6 +72,7 @@ function client(cookie) {
 
 async function main() {
   await owner.connect();
+  ownerConnected = true;
   safetyBefore = (await owner.query(SAFETY_QUERY)).rows[0];
 
   const q = async (sql, params) => (await owner.query(sql, params)).rows;
@@ -291,20 +296,24 @@ async function run() {
       }
       try { await owner.query(sql, params); } catch (err) { console.error('cleanup failed:', sql, err.message); }
     }
-    try {
-      const left = (await owner.query(
-        `SELECT
-           (SELECT count(*)::int FROM meetings WHERE title LIKE $1) AS meetings,
-           (SELECT count(*)::int FROM disputes WHERE reason LIKE $1) AS disputes,
-           (SELECT count(*)::int FROM learning_items WHERE title LIKE $1) AS learning,
-           (SELECT count(*)::int FROM persons WHERE full_name LIKE $1) AS persons`,
-        [TAG + '%'],
-      )).rows[0];
-      const leftCount = Object.values(left).reduce((s, n) => s + Number(n), 0);
-      (leftCount === 0 ? pass : fail)('Test data cleaned up', leftCount === 0 ? 'No test rows left behind' : `left behind ${JSON.stringify(left)}`);
-    } catch (err) { fail('Test data cleaned up', String(err.message)); }
-    try { safetyAfter = (await owner.query(SAFETY_QUERY)).rows[0]; } catch { /* reported below */ }
-    await owner.end();
+    if (!ownerConnected) {
+      console.error('owner database connection failed; cleanup verification skipped');
+    } else {
+      try {
+        const left = (await owner.query(
+          `SELECT
+             (SELECT count(*)::int FROM meetings WHERE title LIKE $1) AS meetings,
+             (SELECT count(*)::int FROM disputes WHERE reason LIKE $1) AS disputes,
+             (SELECT count(*)::int FROM learning_items WHERE title LIKE $1) AS learning,
+             (SELECT count(*)::int FROM persons WHERE full_name LIKE $1) AS persons`,
+          [TAG + '%'],
+        )).rows[0];
+        const leftCount = Object.values(left).reduce((s, n) => s + Number(n), 0);
+        (leftCount === 0 ? pass : fail)('Test data cleaned up', leftCount === 0 ? 'No test rows left behind' : `left behind ${JSON.stringify(left)}`);
+      } catch (err) { fail('Test data cleaned up', String(err.message)); }
+      try { safetyAfter = (await owner.query(SAFETY_QUERY)).rows[0]; } catch { /* reported below */ }
+    }
+    try { await owner.end(); } catch { /* already closed */ }
   }
   const width = Math.max(...results.map((r) => r.name.length), 10);
   console.log('\nWORKFLOW TESTS');
