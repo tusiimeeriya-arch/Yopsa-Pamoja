@@ -2,8 +2,8 @@
   "document": "Yopsa Pamoja Concept Document v1.0 (31 October 2026)",
   "generated": "2026-12-11",
   "branch": "compliance-testing-pass",
-  "pass": 2,
-  "note": "Status judged from code reading plus the automated suites run in this environment on 2026-12-11: in-app system checks 35/35, negative tests 16/16, server unit tests 20/20, database built from server/src/schema.sql and seeded with server/src/seed.js. Test ids: CHK:<id> = in-app system check (server/src/services/checks.js), NEG:<n> = negative test in server/scripts/negative-tests.mjs (run order), UNIT:<file> = node --test, CI:<job> = .github/workflows/verify.yml job. 'none' means no automated test proves the requirement. Pass 2 (money/access) re-ran the suites with the launch gate on: in-app system checks 39/39 (launch gate: PASS, 14 money and access checks), negative tests 16/16, server unit tests 20/20.",
+  "pass": 4,
+  "note": "Status judged from code reading plus the automated suites run in this environment on 2026-12-11: in-app system checks 46/46, negative tests 18/18, server unit tests 20/20, database built from server/src/schema.sql and seeded with server/src/seed.js. Test ids: CHK:<id> = in-app system check (server/src/services/checks.js), NEG:<n> = negative test in server/scripts/negative-tests.mjs (run order), UNIT:<file> = node --test, CI:<job> = .github/workflows/verify.yml job. 'none' means no automated test proves the requirement. Pass 4 (reports) re-ran the suites with the launch gate on: in-app system checks 46/46 (launch gate: PASS, 14 money and access checks), negative tests 18/18, server unit tests 20/20.",
   "requirements": [
     {
       "id": "R-ID-1",
@@ -1007,10 +1007,12 @@
       "id": "R-DB-3",
       "priority": "P-C",
       "requirement": "Female and male members self-reported, plus other and not stated; totals reconcile.",
-      "status": "PARTIAL",
-      "implementation": "dashboard.js:27-29 gender breakdown; gender enum enforced.",
-      "tests": [],
-      "note": "No assertion that the gender totals reconcile to the people total."
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard.js gender breakdown over active memberships at the cut-off; persons.gender defaults to NotStated and the member add/edit routes accept Female, Male, Other and NotStated (routes/groups.js).",
+      "tests": [
+        "CHK:dashboard_reports (all four categories reported, summing to the people total and matching the member drill-down row for row)"
+      ],
+      "note": ""
     },
     {
       "id": "R-DB-4",
@@ -1049,21 +1051,23 @@
       "id": "R-DB-7",
       "priority": "P-C",
       "requirement": "Total payable: principal plus recognised unpaid interest or profit and fees, shown separately.",
-      "status": "COMPLETE, NOT YET TESTED",
-      "implementation": "dashboard.js:36-38,73 principal/interest/fees separate.",
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard.js totalPayable: principal, interest and fees from the ledger adapter's own columns, summed on the card and on the drill-down.",
       "tests": [
-        "CHK:dashboard_totals (principal equality)"
+        "CHK:dashboard_reports (150000 principal + 15000 interest + 5000 fees = 170000, separately and in total, on the card and its drill-down)"
       ],
-      "note": "'Recognised' interest is whatever the ledger adapter holds."
+      "note": "The interest and fees are the ledger adapter's own recognised columns; a real Alogsys adapter is still R-AR-2."
     },
     {
       "id": "R-DB-8",
       "priority": "P-C",
       "requirement": "Arrears and collections: due vs posted, verified receipts, unallocated funds, posting failures.",
-      "status": "COMPLETE, NOT YET TESTED",
-      "implementation": "dashboard.js:44-62,74.",
-      "tests": [],
-      "note": "Card combines due/overdue, receipts, unallocated and open exceptions; no automated reconciliation test for the card."
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard.js arrears: due and overdue from the ledger schedule, receipts and allocations from the receipt rows, posting failures from open finance exceptions, flows submitted/verified/posted from the submission and posting rows.",
+      "tests": [
+        "CHK:dashboard_reports (due/overdue, verified receipts and unallocated funds recomputed from the receipt and allocation rows, posting failures matched to open exceptions, verified count above posted)"
+      ],
+      "note": "Due and overdue are the ledger schedule's unpaid installments; the principal/interest split of that schedule is still R-AR-2."
     },
     {
       "id": "R-DB-9",
@@ -1091,9 +1095,11 @@
       "id": "R-DB-11",
       "priority": "P-C",
       "requirement": "Last refresh, financial cut-off and reconciliation status shown.",
-      "status": "COMPLETE, NOT YET TESTED",
-      "implementation": "dashboard.js:68 meta; Dashboard.jsx PageHead.",
-      "tests": [],
+      "status": "COMPLETE AND TESTED",
+      "implementation": "dashboard.js meta: lastRefreshed, cutoff and a reconciliationStatus that follows the open exceptions; Dashboard.jsx shows them in the page head.",
+      "tests": [
+        "CHK:dashboard_reports (refresh time inside the request, cut-off echoed for today and an earlier date, status attention with an open exception and reconciled on a branch with none)"
+      ],
       "note": ""
     },
     {

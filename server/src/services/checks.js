@@ -905,8 +905,10 @@ export async function runSystemChecks(actor) {
         : fail('dashboard_totals', 'Dashboard totals reconcile and ranking excludes only more than 30 days', detail);
     }));
 
-    // R-DB-1/4/5/6/10/12: every report card is cut off at the as-of date,
-    // bounded by the period and the filters, and drills down to its own rows.
+    // R-DB-1/3/4/5/6/7/8/10/11/12: every report card is cut off at the as-of
+    // date, bounded by the period and the filters, drills down to its own rows,
+    // and reconciles its totals (gender split, total payable, collections) while
+    // carrying the refresh time, cut-off and reconciliation status.
     results.push(await safe('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', async () => {
       const managerCaller = callerFor(manager, 'management', 'Org', 'org');
       const reportLoan = (await q(
@@ -937,7 +939,28 @@ export async function runSystemChecks(actor) {
           { due_date: addDays(today(), 30), amount: 80000 },
         ])],
       );
+      // R-DB-3: gender is self-reported on the person record (the registration
+      // route allows Female, Male, Other and NotStated), so the fixture holds one
+      // member of each, including one who did not state it, and the card has to
+      // report all four categories.
+      const personD = await mkPerson('Self-test Member D', addDays(today(), -10));
+      for (const [person, gender] of [[personA, 'Female'], [personB, 'Male'], [personC, 'Other'], [personD, 'NotStated']]) {
+        await q('UPDATE persons SET gender=$2 WHERE id=$1', [person.id, gender]);
+      }
+      const dashStarted = Date.now();
+      const collectionsBefore = await dashboardData(managerCaller, { branchId: branchA.id, from: today(), to: today() });
+      // R-DB-8: a confirmed receipt with a part-allocation, so the collections
+      // card has to move by exactly the receipt and by the unallocated remainder.
+      const reportVerifier = callerFor(verifier, 'verifier', 'Group', group.id);
+      const reportReceipt = (await recordReceipt(reportVerifier, {
+        groupId: group.id, amount: 40000, receiptDate: today(), sourceRef: TAG + '-REPORT',
+        destination: 'Yopsa collection account', channel: 'mobile_money',
+        evidenceType: 'mobile_money_statement', evidenceRef: 'statement-' + TAG, idempotencyKey: TAG + '-report-receipt',
+      })).receipt;
+      ids.receipts.push(reportReceipt.id);
+      await allocateReceipt(reportVerifier, { receiptId: reportReceipt.id, amount: 15000, category: 'savings', idempotencyKey: TAG + '-report-alloc' });
       const inPeriod = await dashboardData(managerCaller, { branchId: branchA.id, from: today(), to: today() });
+      const dashEnded = Date.now();
       const oldInPeriod = await dashboardData(managerCaller, { branchId: branchA.id, product: 'report_old', from: today(), to: today() });
       const oldBefore = await dashboardData(managerCaller, { branchId: branchA.id, product: 'report_old', from: addDays(today(), -60), to: today() });
       const atCutoff = await dashboardData(managerCaller, { branchId: branchA.id, to: addDays(today(), -1) });
@@ -950,6 +973,63 @@ export async function runSystemChecks(actor) {
       const drillPrincipal = await drilldown(managerCaller, 'outstandingPrincipal', { branchId: branchA.id });
       const drillPayable = await drilldown(managerCaller, 'totalPayable', { branchId: branchA.id });
       const drillTop = await drilldown(managerCaller, 'topTen', { branchId: branchA.id });
+      const drillMembers = await drilldown(managerCaller, 'members', { branchId: branchA.id });
+      // A branch with no groups in scope has nothing open, so the reconciliation
+      // status there has to read 'reconciled' while Branch A reads 'attention'.
+      const branchBReport = await dashboardData(managerCaller, { branchId: branchB.id, from: today(), to: today() });
+      const branchAGroups = (await q('SELECT id FROM groups WHERE branch_id=$1', [branchA.id])).rows.map((r) => r.id);
+      // The collections figures and the open posting failures, recomputed from
+      // the receipt, allocation and exception rows the card derives them from.
+      const periodReceipts = Number((await q(
+        'SELECT COALESCE(SUM(amount),0) AS v FROM receipts WHERE group_id = ANY($1::uuid[]) AND receipt_date = $2::date', [branchAGroups, today()],
+      )).rows[0].v);
+      const periodAllocations = Number((await q(
+        `SELECT COALESCE(SUM(a.amount),0) AS v FROM allocations a JOIN receipts r ON r.id=a.receipt_id
+         WHERE r.group_id = ANY($1::uuid[]) AND r.receipt_date = $2::date`, [branchAGroups, today()],
+      )).rows[0].v);
+      const openExceptions = (await q(
+        `SELECT count(*)::int AS n FROM finance_exceptions e JOIN group_submissions s ON s.id::text = e.entity_id
+         WHERE e.status='open' AND s.group_id = ANY($1::uuid[])`, [branchAGroups],
+      )).rows[0].n;
+      // R-DB-3: the four self-reported categories add up to the people total and
+      // match the member drill-down row for row.
+      const GENDERS = ['Female', 'Male', 'Other', 'NotStated'];
+      const cardGender = Object.fromEntries(inPeriod.cards.members.gender.map((r) => [r.gender, r.n]));
+      const drillGender = {};
+      for (const row of new Map(drillMembers.map((r) => [r.id, r])).values()) drillGender[row.gender] = (drillGender[row.gender] || 0) + 1;
+      const genderOk = inPeriod.cards.members.gender.reduce((s, r) => s + r.n, 0) === inPeriod.cards.members.people
+        && Object.keys(cardGender).every((g) => GENDERS.includes(g))
+        && GENDERS.every((g) => (cardGender[g] || 0) === (drillGender[g] || 0) && (cardGender[g] || 0) >= 1);
+      // R-DB-7: principal, recognised interest and fees stay separate and still
+      // add up, on the card and on its drill-down.
+      const payable = inPeriod.cards.totalPayable;
+      const payableSum = payable.principal + payable.interest + payable.fees;
+      const payableOk = payable.principal === 150000 && payable.interest === 15000 && payable.fees === 5000
+        && payableSum === 170000 && payable.principal === inPeriod.cards.outstandingPrincipal
+        && Number(drillPayable[0]?.principal) === 150000 && Number(drillPayable[0]?.interest_due) === 15000
+        && Number(drillPayable[0]?.fees_due) === 5000 && Number(drillPayable[0]?.total_payable) === payableSum;
+      // R-DB-8: due vs overdue, verified receipts, unallocated funds and open
+      // posting failures all come from the ledger, receipt and exception rows;
+      // the posting-failure check above leaves one exception open, so the card
+      // must report it, and a verified submission that never posted keeps the
+      // verified count above the posted count.
+      const arrears = inPeriod.cards.arrears;
+      const collectionsOk = arrears.due === 80000 && arrears.overdue === 40000
+        && arrears.due === inPeriod.cards.outstandingAtCutoff
+        && arrears.verifiedReceipts === periodReceipts && arrears.unallocated === periodReceipts - periodAllocations
+        && arrears.verifiedReceipts - collectionsBefore.cards.arrears.verifiedReceipts === 40000
+        && arrears.unallocated - collectionsBefore.cards.arrears.unallocated === 25000
+        && arrears.postingFailures === openExceptions && arrears.postingFailures >= 1
+        && inPeriod.cards.flows.verified.count > inPeriod.cards.flows.posted.count;
+      // R-DB-11: the figures carry their last refresh, the financial cut-off and
+      // a reconciliation status that follows the open exceptions.
+      const refreshedAt = Date.parse(inPeriod.meta.lastRefreshed);
+      const metaOk = inPeriod.meta.cutoff === today() && atCutoff.meta.cutoff === addDays(today(), -1)
+        && Number.isFinite(refreshedAt) && refreshedAt >= dashStarted && refreshedAt <= dashEnded
+        && inPeriod.meta.reconciliationStatus === (arrears.postingFailures > 0 ? 'attention' : 'reconciled')
+        && inPeriod.meta.reconciliationStatus === 'attention'
+        && branchBReport.meta.cutoff === today() && branchBReport.cards.arrears.postingFailures === 0
+        && branchBReport.meta.reconciliationStatus === 'reconciled';
       const ok = inPeriod.cards.loansAdvanced.count === 1 && inPeriod.cards.loansAdvanced.value === 150000
         && oldInPeriod.cards.loansAdvanced.count === 0 && oldBefore.cards.loansAdvanced.count === 1 && oldBefore.cards.loansAdvanced.value === 100000
         && atCutoff.cards.groups.total === 0 && district.cards.groups.total === 2 && noDistrict.cards.groups.total === 0
@@ -957,8 +1037,9 @@ export async function runSystemChecks(actor) {
         && inPeriod.cards.outstandingAtCutoff === 80000 && earlyCutoff.cards.outstandingAtCutoff === 0
         && inPeriod.cards.arrears.overdue === 40000
         && drillLoans.length === 1 && drillPrincipal.length === 1 && Number(drillPrincipal[0].principal) === 150000
-        && drillPayable.length === 1 && Number(drillPayable[0].total_payable) === 170000 && Array.isArray(drillTop);
-      const detail = `period=${inPeriod.cards.loansAdvanced.count}/${inPeriod.cards.loansAdvanced.value} old=${oldInPeriod.cards.loansAdvanced.count}/${oldBefore.cards.loansAdvanced.value} cutoffGroups=${atCutoff.cards.groups.total} district=${district.cards.groups.total}/${noDistrict.cards.groups.total} product=${product.cards.loansAdvanced.count}/${noProduct.cards.loansAdvanced.count} asOf=${inPeriod.cards.outstandingAtCutoff}/${earlyCutoff.cards.outstandingAtCutoff} overdue=${inPeriod.cards.arrears.overdue} drill=${drillLoans.length}/${drillPrincipal.length}/${drillPayable.length}/${drillTop.length}`;
+        && drillPayable.length === 1 && Number(drillPayable[0].total_payable) === 170000 && Array.isArray(drillTop)
+        && genderOk && payableOk && collectionsOk && metaOk;
+      const detail = `period=${inPeriod.cards.loansAdvanced.count}/${inPeriod.cards.loansAdvanced.value} old=${oldInPeriod.cards.loansAdvanced.count}/${oldBefore.cards.loansAdvanced.value} cutoffGroups=${atCutoff.cards.groups.total} district=${district.cards.groups.total}/${noDistrict.cards.groups.total} product=${product.cards.loansAdvanced.count}/${noProduct.cards.loansAdvanced.count} asOf=${inPeriod.cards.outstandingAtCutoff}/${earlyCutoff.cards.outstandingAtCutoff} overdue=${inPeriod.cards.arrears.overdue} drill=${drillLoans.length}/${drillPrincipal.length}/${drillPayable.length}/${drillTop.length} gender=${GENDERS.map((g) => `${g}=${cardGender[g] || 0}`).join(',')} of ${inPeriod.cards.members.people} payable=${payable.principal}+${payable.interest}+${payable.fees}=${payableSum} due=${arrears.due}/overdue=${arrears.overdue} receipts=${arrears.verifiedReceipts}/${periodReceipts} unallocated=${arrears.unallocated}/${periodReceipts - periodAllocations} failures=${arrears.postingFailures}/${openExceptions} verifiedVsPosted=${inPeriod.cards.flows.verified.count}/${inPeriod.cards.flows.posted.count} meta=${inPeriod.meta.cutoff}:${inPeriod.meta.reconciliationStatus}/${branchBReport.meta.reconciliationStatus} refreshed=${Number.isFinite(refreshedAt)}`;
       return ok
         ? pass('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', detail)
         : fail('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', detail);

@@ -5,11 +5,12 @@
 R-LN-6, R-LN-7, R-LN-8 and R-LA-11 moved to COMPLETE AND TESTED.**
 **Pass 3 closed the P-B workflow gaps: R-WF-6, R-WF-13, R-WF-16, R-ME-1, R-LN-4,
 R-LN-9, R-LN-11, R-LN-12 and R-OF-3 moved to COMPLETE AND TESTED.
-Pass 4 (this revision) closed the P-C report rows R-DB-4, R-DB-5 and R-DB-12, and
-narrowed R-DB-1, R-DB-6 and R-DB-10 to their remaining limits.
+Pass 4 (this revision) closed the P-C report rows R-DB-3, R-DB-4, R-DB-5, R-DB-7,
+R-DB-8, R-DB-11 and R-DB-12, and narrowed R-DB-1, R-DB-6 and R-DB-10 to their
+remaining limits.
 The statuses and counts below reflect all four; rows not yet revisited still carry
-their Pass 1 judgement: 62 COMPLETE AND TESTED, 44 COMPLETE NOT YET TESTED,
-23 PARTIAL, 5 MISSING, 2 DECISION NEEDED.**
+their Pass 1 judgement: 66 COMPLETE AND TESTED, 41 COMPLETE NOT YET TESTED,
+22 PARTIAL, 5 MISSING, 2 DECISION NEEDED.**
 
 | | |
 |---|---|
@@ -36,7 +37,7 @@ Raw evidence (key lines):
 ```
 # in-app system checks (server/scripts/system-checks.mjs, run as the app role)
 # Pass 3 re-run with the launch gate on:
-45 passed, 0 failed, 45 total (tag SELFTEST-1796970660463)
+46 passed, 0 failed, 46 total (tag SELFTEST-1797033581276)
 launch gate: PASS (14 money and access checks)
 
 # negative tests (server/scripts/negative-tests.mjs, real HTTP as seeded users)
@@ -57,7 +58,7 @@ Test-id vocabulary used below:
 
 | Id | Meaning |
 |---|---|
-| `CHK:<id>` | In-app system check in `server/src/services/checks.js` (45 checks) |
+| `CHK:<id>` | In-app system check in `server/src/services/checks.js` (46 checks) |
 | `NEG:<n> <name>` | Negative test in `server/scripts/negative-tests.mjs` (18 tests, run order) |
 | `UNIT:<file>` | `node --test` unit test in `server/test/` (20 tests) |
 | `CI:<job>` | Job in `.github/workflows/verify.yml` |
@@ -68,9 +69,9 @@ Test-id vocabulary used below:
 
 | Status | Count |
 |---|---|
-| COMPLETE AND TESTED | 59 |
-| COMPLETE, NOT YET TESTED | 44 |
-| PARTIAL | 26 |
+| COMPLETE AND TESTED | 66 |
+| COMPLETE, NOT YET TESTED | 41 |
+| PARTIAL | 22 |
 | MISSING | 5 |
 | DECISION NEEDED | 2 |
 | **Total** | **136** |
@@ -172,15 +173,15 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 | R-LN-13 | No numerical credit score. | COMPLETE, NOT YET TESTED | No score in loan code; ranking score never imported by loans.js; labels state 'not a cr… | none |
 | R-DB-1 | Total groups: distinct at cut-off with status breakdown, active shown clearly. | PARTIAL | dashboard.js filters()/GROUP_WHERE: groups count only when created on or before the cut-off; `cards.groups.active` and statusBreakdown. | CHK:dashboard_reports (cut-off excludes a group created later; active count) |
 | R-DB-2 | Total members: distinct active people; memberships reported separately. | COMPLETE AND TESTED | dashboard.js:23-26,71 (COUNT(DISTINCT person_id) vs memberships). | CHK:dashboard_totals (people 63/63, memberships 63/63) |
-| R-DB-3 | Female and male members self-reported, plus other and not stated; totals reconcile. | PARTIAL | dashboard.js:27-29 gender breakdown; gender enum enforced. | none |
+| R-DB-3 | Female and male members self-reported, plus other and not stated; totals reconcile. | COMPLETE AND TESTED | dashboard.js gender breakdown over active memberships at the cut-off; `persons.gender` defaults to NotStated and the member add/edit routes accept Female, Male, Other and NotStated (groups.js). | CHK:dashboard_reports (all four categories reported, summing to the people total and matching the member drill-down row for row) |
 | R-DB-4 | Loans advanced count: distinct loans actually disbursed in period. | COMPLETE AND TESTED | dashboard.js loansAdvanced: COUNT(DISTINCT loan_id) over disbursements between `from` and the cut-off, with the product filter. | CHK:dashboard_reports (one loan with two tranches counts once; a tranche outside the period is excluded) |
 | R-DB-5 | Loans advanced value: confirmed principal disbursed, each tranche once. | COMPLETE AND TESTED | dashboard.js loansAdvanced: per-loan tranche total in the period, summed as LEAST(approved amount, tranche total). | CHK:dashboard_reports (tranches 100000 + 160000 on a 150000 loan report 150000) |
 | R-DB-6 | Outstanding principal from the approved ledger at the as-of date. | PARTIAL | `cards.outstandingAtCutoff`: the ledger schedule's unpaid installments due on or before the cut-off; `outstandingPrincipal` remains the current ledger principal. | CHK:dashboard_reports (80000 at today, 0 eleven days earlier) |
-| R-DB-7 | Total payable: principal plus recognised unpaid interest or profit and fees, shown separately. | COMPLETE, NOT YET TESTED | dashboard.js:36-38,73 principal/interest/fees separate. | CHK:dashboard_totals (principal equality) |
-| R-DB-8 | Arrears and collections: due vs posted, verified receipts, unallocated funds, posting failures. | COMPLETE, NOT YET TESTED | dashboard.js:44-62,74. | none |
+| R-DB-7 | Total payable: principal plus recognised unpaid interest or profit and fees, shown separately. | COMPLETE AND TESTED | dashboard.js `totalPayable`: principal, interest and fees from the ledger adapter's own columns, summed on the card and on the drill-down. | CHK:dashboard_reports (150000 principal + 15000 interest + 5000 fees = 170000, separately and in total, on the card and its drill-down) |
+| R-DB-8 | Arrears and collections: due vs posted, verified receipts, unallocated funds, posting failures. | COMPLETE AND TESTED | dashboard.js `arrears`: due and overdue from the ledger schedule, receipts and allocations from the receipt rows, posting failures from open finance exceptions, flows submitted/verified/posted from the submission and posting rows. | CHK:dashboard_reports (due/overdue, verified receipts and unallocated funds recomputed from the receipt and allocation rows, posting failures matched to open exceptions, verified count above posted) |
 | R-DB-9 | Top ten groups: eligible borrowing groups under the approved policy with component explanations. | COMPLETE AND TESTED | dashboard.js:64-66,81; Ranking.jsx components and exclusion reasons. | CHK:dashboard_totals (top <= 10, exclusions) |
 | R-DB-10 | Filters: entity, branch, district, group type, officer, product, reporting period. | PARTIAL | dashboard.js filters(): branchId, groupType, officerId, district (branch), product (loan cards) and from/to, applied to the group, member, loan, flow, receipt and arrears cards; `meta.districts`/`meta.products` feed the screen. | CHK:dashboard_reports (district 2/0, product 1/0, period bound) |
-| R-DB-11 | Last refresh, financial cut-off and reconciliation status shown. | COMPLETE, NOT YET TESTED | dashboard.js:68 meta; Dashboard.jsx PageHead. | none |
+| R-DB-11 | Last refresh, financial cut-off and reconciliation status shown. | COMPLETE AND TESTED | dashboard.js `meta`: `lastRefreshed`, `cutoff` and a `reconciliationStatus` that follows the open exceptions; Dashboard.jsx shows them in the page head. | CHK:dashboard_reports (refresh time inside the request, cut-off echoed for today and an earlier date, status `attention` with an open exception and `reconciled` on a branch with none) |
 | R-DB-12 | Every card drills down to matching detail and exports. | COMPLETE AND TESTED | dashboard.js drilldown() covers groups, members, loansAdvanced, flows, arrears, outstandingPrincipal, totalPayable and topTen; the audited CSV export writes the same rows behind the step-up prompt, and Dashboard.jsx opens and exports every card. | CHK:dashboard_reports (all eight drill-downs return their rows) |
 | R-DB-13 | Historical branch and membership dates preserved. | PARTIAL | memberships join_date/leave_date end-dating; groups.branch_id is current only. | CHK:hard_delete_guard (memberships) |
 | R-RK-1 | Trailing 90-day window; adequate loan and meeting history required. | COMPLETE, NOT YET TESTED | ranking.window_days 90; min loans/meetings (ranking.js:57-67). | none |
@@ -222,13 +223,14 @@ By priority: P-A 48 · P-B 39 · P-C 41 · P-D 8.
 
 Grouped by priority: P-A money and access control, P-B workflows, P-C reports and UI, P-D documents.
 
-### PARTIAL (26)
+### PARTIAL (22)
 
 **P-A — money and access control**
 
 - **R-RB-2** Roles are scoped by legal entity, branch AND group. — _what is missing / next step:_ Branch and group scopes are enforced and tested. There is no legal-entity dimension: the model assumes a single entity (docs/ASSUMPTIONS.md A-001).
 _Closed in Pass 2 (now COMPLETE AND TESTED): R-MD-4, R-PY-8, R-PY-9, R-LN-6, R-LN-7, R-LN-8._
 _Closed in Pass 3 (now COMPLETE AND TESTED): R-WF-6, R-WF-13, R-WF-16, R-ME-1, R-LN-4, R-LN-9, R-LN-11, R-LN-12, R-OF-3._
+_Closed in Pass 4 (now COMPLETE AND TESTED): R-DB-3, R-DB-4, R-DB-5, R-DB-7, R-DB-8, R-DB-11, R-DB-12. The interest and fees R-DB-7 proves are the ledger adapter's own recognised columns; a real Alogsys adapter is still R-AR-2._
 - **R-AR-1** Member and leadership client, officer interface and browser back office on one backend. — _what is missing / next step:_ A second Go backend (backend/) and a Flutter client (app/) remain in the repository, unwired to the running stack.
 - **R-AR-2** Pamoja owns meeting and operational records; the ledger owns contractual schedules, posted balances and accounting; ledger adapter with a documented real-interface skeleton and no assumed Alogsys availability. — _what is missing / next step:_ Only a mock adapter exists; no documented Alogsys interface skeleton beyond the adapter boundary.
 - **R-OF-4** Sensitive device storage encrypted; shared phones protected. — _what is missing / next step:_ Shared-phone controls exist, but device storage is plain localStorage.
@@ -248,7 +250,6 @@ _Closed in Pass 3 (now COMPLETE AND TESTED): R-WF-6, R-WF-13, R-WF-16, R-ME-1, R
 - **R-MD-7** Back office: queues, scoped permissions, disputes, reports, audit trail, configuration, integration exceptions. — _what is missing / next step:_ No reports module; integration exceptions are listed for IT admin only.
 - **R-AC-1** Simple language, clear status text, readable controls, usable on low-cost Android phones and limited connectivity. — _what is missing / next step:_ No weak-network or low-cost-device run; layout checked manually only.
 - **R-DB-1** Total groups: distinct at cut-off with status breakdown, active shown clearly. — _what is missing / next step:_ Cut-off and the active count are applied; the status breakdown is the current status because no group-status history is stored.
-- **R-DB-3** Female and male members self-reported, plus other and not stated; totals reconcile. — _what is missing / next step:_ No assertion that the gender totals reconcile to the people total.
 - **R-DB-6** Outstanding principal from the approved ledger at the as-of date. — _what is missing / next step:_ The as-of figure comes from the mock ledger schedule, which stores one installment amount per due date without a principal/interest split; the real ledger adapter is R-AR-2.
 - **R-DB-10** Filters: entity, branch, district, group type, officer, product, reporting period. — _what is missing / next step:_ Entity filter missing because the platform has no legal-entity model yet (A-001).
 - **R-DB-13** Historical branch and membership dates preserved. — _what is missing / next step:_ No branch-history table or branch-change function.
@@ -281,7 +282,7 @@ _Closed in Pass 2 (now COMPLETE AND TESTED): R-LN-5, R-LA-11. No MISSING row rem
 - **R-OP-4** Role-based user guides and training material using the Yopsa identity.
 - **R-SM-2** A launch acceptance checklist screen or document with sign-off fields (sponsor, Operations, Finance, Risk and Compliance, IT lead) that is not editable by non-admins.
 
-### COMPLETE, NOT YET TESTED (44)
+### COMPLETE, NOT YET TESTED (41)
 
 **P-A — money and access control**
 
@@ -328,9 +329,6 @@ _Closed in Pass 2 (now COMPLETE AND TESTED): R-LN-5, R-LA-11. No MISSING row rem
 - **R-LE-3** Opened or downloaded is separate from completed.
 - **R-LE-4** Learning completion never erases arrears or automatically increases lending eligibility. — _what is missing / next step:_ Holds by isolation; no test asserts it.
 - **R-CM-1** Group-visible and restricted comments.
-- **R-DB-7** Total payable: principal plus recognised unpaid interest or profit and fees, shown separately. — _what is missing / next step:_ 'Recognised' interest is whatever the ledger adapter holds.
-- **R-DB-8** Arrears and collections: due vs posted, verified receipts, unallocated funds, posting failures. — _what is missing / next step:_ Card combines due/overdue, receipts, unallocated and open exceptions; no automated reconciliation test for the card.
-- **R-DB-11** Last refresh, financial cut-off and reconciliation status shown.
 - **R-RK-1** Trailing 90-day window; adequate loan and meeting history required. — _what is missing / next step:_ Minimum history values are DECISION NEEDED (A-013).
 - **R-RK-6** Labelled an internal operational ranking, not a credit score, public endorsement or automatic loan approval.
 

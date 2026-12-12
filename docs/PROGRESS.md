@@ -212,3 +212,31 @@ TESTED, 23 PARTIAL, 5 MISSING, 2 DECISION NEEDED** (was 59 / 44 / 26 / 5 / 2).
 Resume point: Pass 3 continued — the remaining P-C rows (R-DB-3 gender totals,
 R-DB-7, R-DB-8, R-DB-11) and then the P-D/P-E rows that still read COMPLETE NOT
 YET TESTED, each with an automated test.
+
+## Pass 11 — Concept compliance, Pass 4 start: the remaining P-C report cards (branch `compliance-testing-pass`)
+
+Closes four more report rows, each with an automated assertion in the existing
+`CHK:dashboard_reports` check. Matrix and `docs/requirements.json` updated:
+**66 COMPLETE AND TESTED, 41 COMPLETE NOT YET TESTED, 22 PARTIAL, 5 MISSING,
+2 DECISION NEEDED** (was 62 / 44 / 23 / 5 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Platform validation: the reported service errors | done | Both were from earlier turns and are gone: no `error`/`fatal` line in the api log for the last 60 minutes, the hourly escalation sweep now logs `scheduled job ok` with every counter at 0 or its expected value, and the meeting officers query takes two parameters and returns nulls safely (`GET /api/meetings/:id` 200). |
+| 2 | R-DB-3 gender totals reconcile | done | The check gives the four fixture members one of Female, Male, Other and NotStated and asserts the card's four categories sum to `members.people` and match the member drill-down row for row: `gender=Female=1,Male=1,Other=1,NotStated=4 of 7`. The app's own member add/edit routes enforce that enum (`routes/groups.js`). |
+| 3 | R-DB-7 total payable shown separately | done | `payable=150000+15000+5000=170000`, principal equal to `outstandingPrincipal`, and the drill-down returns the same three figures with their total. |
+| 4 | R-DB-8 arrears and collections | done | `due=80000/overdue=40000`, `receipts=485000/485000`, `unallocated=390000/390000`, `failures=1/1`, `verifiedVsPosted=2/0`: each card figure is recomputed from the receipt, allocation, exception and submission rows it derives from, and a confirmed receipt plus a part-allocation moves the collections card by exactly 40000 and 25000. |
+| 5 | R-DB-11 refresh, cut-off and reconciliation status | done | `meta=2026-12-11:attention/reconciled refreshed=true`: the refresh time falls inside the request, the cut-off echoes today and an earlier date, the status is `attention` while an exception is open and `reconciled` on a branch with none. |
+| 6 | Re-run every suite | done | `IN-APP SYSTEM CHECKS: 46 passed, 0 failed, 46 total`; `NEGATIVE TESTS: 18 passed, 0 failed` (demo rows unchanged: 5→5, 19→19, 4→4, 14→14, 13→13); `npm test` `# tests 20 / # pass 20 / # fail 0`. |
+| 7 | Matrix and counts | done | Four rows moved to COMPLETE AND TESTED; the "not yet tested" bullets for them removed and both section headings and the counts table brought in line with the rows. |
+
+**Not closed in this pass, with the reason:**
+
+- **R-DB-1** — no group-status history table, so the status breakdown is the current status, not the status at the cut-off.
+- **R-DB-6** — the mock ledger schedule has no principal/interest split per installment (R-AR-2).
+- **R-DB-10** — the entity filter needs the legal-entity model (A-001).
+- **R-DB-7** — the interest and fees proved here are the ledger adapter's own recognised columns; a real Alogsys adapter is still R-AR-2.
+
+Resume point: Pass 4 — the remaining P-C rows are the three above, then the
+COMPLETE NOT YET TESTED rows in P-A/P-B/P-D that still need a named test, then the
+final compliance report.
