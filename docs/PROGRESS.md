@@ -240,3 +240,38 @@ Closes four more report rows, each with an automated assertion in the existing
 Resume point: Pass 4 — the remaining P-C rows are the three above, then the
 COMPLETE NOT YET TESTED rows in P-A/P-B/P-D that still need a named test, then the
 final compliance report.
+
+## Pass 12 — Concept compliance, Pass 4 continued: the remaining untested rows (branch `compliance-testing-pass`)
+
+Twenty rows that were implemented but unproven now carry a named automated test,
+and two gaps the tests exposed were fixed. Matrix and `docs/requirements.json`
+updated: **86 COMPLETE AND TESTED, 21 COMPLETE NOT YET TESTED, 22 PARTIAL,
+5 MISSING, 2 DECISION NEEDED** (was 66 / 41 / 22 / 5 / 2).
+
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | R-WF-10 gap: a difference was visible but not assigned | fixed | `verifySubmission` (server/src/services/payments.js) now creates one open task and one notification for the group's verifier — owner, deadline (+2 days) and dedupe keys `difference:<submission>` / `difference-notify:<submission>`. `CHK:difference_assigned`: `difference=-30000 status=difference/-30000 repeat=difference tasks=1 owner=set ownerIsVerifier=true notSubmitter=true open=open deadline=true notifications=1 notifyOwner=true`. |
+| 2 | R-WF-11 gap: an entry never read Disputed | fixed | `memberPaymentView` (server/src/services/payments.js) puts an open dispute on the entry first in the chip: `chips=Pending->Verified->Disputed->Verified`. The entry's own status machine is untouched, so a resolved dispute simply falls back to the entry's real status. |
+| 3 | R-GT-1 / R-GT-3 group types and label | done | New `CHK:group_types_and_label`: all five types configured and usable, an unknown type refused, and a new SACCO group is `Draft` with `registration_evidence_status=NotProvided`. |
+| 4 | R-PY-4 / R-WF-11 stored payment record and member view | done | New `CHK:payment_record_and_member_view`: category, member, amount, collection date, receipt date, source reference, destination, channel and evidence asserted from the stored rows; chips `Pending->Verified->Disputed->Verified` across submit, post, dispute and resolution. |
+| 5 | R-LN-13 / R-RK-6 ranking labels | done | New `CHK:ranking_labels`: no key matching /credit/i anywhere in the ranking payload, and the label reads "Internal operational ranking — not a credit score, public endorsement or loan approval." |
+| 6 | R-WF-5, R-WF-7, R-RB-5, R-ME-3, R-AT-4 meeting flow | done | New `WF:1` over real HTTP: schedule → open → self check-in (`method=self`) → assisted check-in (`method=assisted`, acting secretary, confirmation method; without it 400) → image upload refused by `photos.enabled=false` → document without consent 400 → minutes → confirm register → check-in refused → close → amendment keeps the original minutes and the reason, self-approval 403, an officer's approval applies it and records reviewer and time. |
+| 7 | R-WF-3 duplicate people | done | New `WF:2`: a person registered in another group returns `409` with `details.code=DUPLICATE_MEMBER`, the existing group name and its obligation status, and no second membership is created. |
+| 8 | R-CM-2 / R-AT-4 / R-WF-11 confidential dispute | done | New `WF:3`: the member and the assigned reviewer see the dispute; the group treasurer and another member do not; the member's entry reads `Disputed` while it is open and returns to `Pending` once resolved; the row keeps the original value, reason, reviewer and resolution time. |
+| 9 | R-MD-5, R-LE-2, R-LE-3, R-LE-4, R-WF-15 learning | done | New `WF:4`: content owner, language, version and review date stored; lesson assigned to the group and reachable by the member; `opened` sets `opened_at` with `completed_at` null, `completed` keeps both; the member's overdue installments are identical before and after (`arrears=2->2`). |
+| 10 | R-WF-18 follow-up owner and deadline | done | Already proven by `CHK:escalation_followups` (owner, deadline, no duplicate on a second sweep); `createTask`/`notify` refuse a missing owner or deadline. Row moved to COMPLETE AND TESTED. |
+| 11 | Re-run every suite | done | `IN-APP SYSTEM CHECKS: 50 passed, 0 failed, 50 total` (launch gate: PASS, 14 checks); `NEGATIVE TESTS: 18 passed, 0 failed`; `WORKFLOW TESTS: 5 passed, 0 failed` (4 tests + cleanup); `npm test` `# tests 20 / # pass 20 / # fail 0`. Demo rows unchanged in every suite (5, 19, 4, 14, 13). |
+| 12 | CI floors and matrix | done | `.github/workflows/verify.yml`: `MIN_SYSTEM_CHECKS: '50'`, new `MIN_WORKFLOW_TESTS: '4'` and a Workflow tests step; `scripts/system-checks.mjs` default floor 50. Twenty rows moved, their "not yet tested" bullets removed, counts and test-id vocabulary updated. |
+
+**Not closed in this pass, with the reason:**
+
+- The 21 rows still COMPLETE NOT YET TESTED are the remaining P-A/P-B/P-C/P-D
+  items that need either a policy value or a narrower test (role-by-role screen
+  matrix, offline draft sync, backups in CI, private attachment encryption
+  proof, group set-up as one path, and the P-D handover documents).
+- **R-DB-1, R-DB-6, R-DB-10** remain as recorded in Pass 11 (status history,
+  ledger principal/interest split, legal-entity model).
+- The 5 MISSING rows are unchanged: **R-LA-10** (usable weak-network workflows),
+  **R-SM-1** (success measures admin report), **R-OP-3** (Google Play policy
+  register), **R-OP-4** (role-based user guides) and **R-SM-2** (launch
+  acceptance checklist with sign-off).

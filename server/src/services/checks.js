@@ -10,7 +10,7 @@ import { attendanceSummary } from './attendance.js';
 import { membershipAt } from './common.js';
 import {
   recordPaymentEntry, verifySubmission, allocateReceipt, recordReceipt, recordProviderEvent, postToLedger, submitGroup,
-  requestCorrection, approveCorrection,
+  requestCorrection, approveCorrection, memberPaymentView,
 } from './payments.js';
 import { recordDisbursement, createLoanApplication, changeLoanMaterial, transitionLoan, individualProfile, pendingRequirements, performanceProfile } from './loans.js';
 import { handOverCash, receiveCash, confirmDeposit } from './cash.js';
@@ -1045,6 +1045,145 @@ export async function runSystemChecks(actor) {
         : fail('dashboard_reports', 'Report cards apply the cut-off, period and filters and drill down', detail);
     }));
 
+    // R-GT-1 / R-GT-3: the five concept group types are configured and usable
+    // as a group's type, and the type is a category label only — registration
+    // evidence is a separate fact that starts unproved.
+    results.push(await safe('group_types_and_label', 'All five group types exist, and a type label never proves legal registration', async () => {
+      const TYPES = ['VSLA', 'InvestmentClub', 'Association', 'Cooperative', 'SACCO'];
+      const configs = (await q('SELECT type, label, categories FROM group_type_configs')).rows;
+      const configured = new Map(configs.map((c) => [c.type, c]));
+      const allConfigured = TYPES.every((t) => configured.has(t) && Boolean(configured.get(t).label) && Array.isArray(configured.get(t).categories));
+      const sacco = (await q(
+        `INSERT INTO groups (name, type, branch_id, status, created_by, is_demo)
+         VALUES ($1,'SACCO',$2,'Draft',$3,true) RETURNING *`,
+        [`Self-test SACCO ${TAG}`, branchA.id, officer.id],
+      )).rows[0];
+      ids.groups.push(sacco.id);
+      const unknown = await expectReject(() => q(
+        `INSERT INTO groups (name, type, branch_id, status, created_by, is_demo)
+         VALUES ($1,'NotAConceptType',$2,'Draft',$3,true)`,
+        [`Self-test unknown type ${TAG}`, branchA.id, officer.id],
+      ), 'An unknown group type');
+      const detail = `types=${TYPES.map((t) => `${t}=${configured.get(t)?.label || 'missing'}`).join(', ')} usable=${sacco.type}/${sacco.status} evidence=${sacco.registration_evidence_status} unknownTypeRejected=${unknown.rejected}`;
+      return allConfigured && sacco.type === 'SACCO' && sacco.status === 'Draft'
+        && sacco.registration_evidence_status === 'NotProvided' && unknown.rejected
+        ? pass('group_types_and_label', 'All five group types exist, and a type label never proves legal registration', detail)
+        : fail('group_types_and_label', 'All five group types exist, and a type label never proves legal registration', detail);
+    }));
+
+    // R-PY-4 / R-WF-11: an entry and its receipt keep every required field, and
+    // the member sees their own entry as Pending, Verified or Disputed.
+    results.push(await safe('payment_record_and_member_view', 'Payments store their full record, and the member sees Pending, Verified and Disputed', async () => {
+      const memberPerson = (await q(
+        `INSERT INTO persons (full_name, linked_user_id, consent_recorded, consent_at, created_by, is_demo)
+         VALUES ($1,$2,true,now(),$3,true) RETURNING *`,
+        [`Self-test Member View ${TAG}`, dual.id, actorId],
+      )).rows[0];
+      ids.persons.push(memberPerson.id);
+      ids.memberships.push((await q(
+        "INSERT INTO memberships (person_id, group_id, join_date, status, created_by, is_demo) VALUES ($1,$2,$3,'active',$4,true) RETURNING id",
+        [memberPerson.id, group.id, addDays(today(), -400), officer.id],
+      )).rows[0].id);
+      const memberCaller = callerFor(dual, 'member', 'Group', group.id);
+      const tcaller = callerFor(treasurer, 'treasurer', 'Group', group.id);
+      const vcaller = callerFor(verifier, 'verifier', 'Group', group.id);
+      const day = addDays(today(), -300);
+      const rec = await recordPaymentEntry(tcaller, { groupId: group.id, memberPersonId: memberPerson.id, category: 'social_fund', amount: 25000, collectionDate: day, idempotencyKey: TAG + '-mv-entry' });
+      ids.entries.push(rec.entry.id);
+      const subR = await submitGroup(tcaller, { groupId: group.id, periodStart: day, periodEnd: day, idempotencyKey: TAG + '-mv-sub' });
+      ids.submissions.push(subR.submission.id);
+      const chip = async () => (await memberPaymentView(memberCaller)).find((r) => r.id === rec.entry.id)?.chip;
+      const pending = await chip();
+      const rcpt = await recordReceipt(vcaller, {
+        groupId: group.id, amount: 25000, receiptDate: day, sourceRef: TAG + '-MV', destination: 'Yopsa collection account',
+        channel: 'mobile_money', evidenceType: 'mobile_money_statement', evidenceRef: 'statement-' + TAG,
+        submissionId: subR.submission.id, idempotencyKey: TAG + '-mv-receipt',
+      });
+      ids.receipts.push(rcpt.receipt.id);
+      await verifySubmission(vcaller, { submissionId: subR.submission.id });
+      // The member's chip reads Verified once the verified submission posts.
+      const posted = await postToLedger(vcaller, { submissionId: subR.submission.id });
+      const verified = await chip();
+      const dispute = (await q(
+        `INSERT INTO disputes (kind, entity, entity_id, group_id, person_id, raised_by_user_id, reason, original_value, assigned_to_user_id, is_demo)
+         VALUES ('payment','PaymentEntry',$1,$2,$3,$4,$5,'25000',$6,true) RETURNING *`,
+        [rec.entry.id, group.id, memberPerson.id, dual.id, 'Self-test dispute of the recorded amount', verifier.id],
+      )).rows[0];
+      const disputed = await chip();
+      await q("UPDATE disputes SET status='resolved', resolution='Amount confirmed against the statement', reviewer_user_id=$2, resolved_at=now() WHERE id=$1", [dispute.id, verifier.id]);
+      const afterResolve = await chip();
+      const storedEntry = (await q('SELECT * FROM payment_entries WHERE id=$1', [rec.entry.id])).rows[0];
+      const storedReceipt = (await q('SELECT * FROM receipts WHERE id=$1', [rcpt.receipt.id])).rows[0];
+      const iso = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+      const entryOk = storedEntry.category === 'social_fund' && storedEntry.member_person_id === memberPerson.id
+        && Number(storedEntry.amount) === 25000 && iso(storedEntry.collection_date) === day;
+      const receiptOk = iso(storedReceipt.receipt_date) === day && storedReceipt.source_ref === TAG + '-MV'
+        && storedReceipt.destination === 'Yopsa collection account' && storedReceipt.channel === 'mobile_money'
+        && Boolean(storedReceipt.evidence_ref);
+      const detail = `entry=${storedEntry.category}/${iso(storedEntry.collection_date)}/${storedEntry.amount} receipt=${iso(storedReceipt.receipt_date)}/${storedReceipt.source_ref}/${storedReceipt.destination} posted=${posted.status} chips=${pending}->${verified}->${disputed}->${afterResolve}`;
+      return entryOk && receiptOk && posted.status === 'posted' && pending === 'Pending' && verified === 'Verified'
+        && disputed === 'Disputed' && afterResolve === 'Verified'
+        ? pass('payment_record_and_member_view', 'Payments store their full record, and the member sees Pending, Verified and Disputed', detail)
+        : fail('payment_record_and_member_view', 'Payments store their full record, and the member sees Pending, Verified and Disputed', detail);
+    }));
+
+    // R-WF-10: a discrepancy stays visible and assigned — an open task and a
+    // notification, both with an owner and a deadline, and a repeat run adds
+    // no duplicates.
+    results.push(await safe('difference_assigned', 'A payment difference leaves an assigned task with an owner and a deadline', async () => {
+      const vcaller = callerFor(verifier, 'verifier', 'Group', group.id);
+      const day = addDays(today(), -290);
+      const diffSub = (await q(
+        `INSERT INTO group_submissions (group_id, period_start, period_end, totals, total_amount, submitted_by)
+         VALUES ($1,$2,$3,'{"savings":90000}',90000,$4) RETURNING *`,
+        [group.id, day, day, treasurer.id],
+      )).rows[0];
+      ids.submissions.push(diffSub.id);
+      const rcpt = (await q(
+        `INSERT INTO receipts (group_id, submission_id, amount, receipt_date, source_ref, destination, channel, evidence_ref, recorded_by)
+         VALUES ($1,$2,60000,$3,$4,'Bank','bank','selftest',$5) RETURNING *`,
+        [group.id, diffSub.id, day, TAG + '-DIFF', verifier.id],
+      )).rows[0];
+      ids.receipts.push(rcpt.id);
+      const first = await verifySubmission(vcaller, { submissionId: diffSub.id });
+      const second = await verifySubmission(vcaller, { submissionId: diffSub.id });
+      const tasks = (await q("SELECT * FROM tasks WHERE linked_entity='GroupSubmission' AND linked_id=$1", [diffSub.id])).rows;
+      const notes = (await q('SELECT * FROM notifications WHERE dedupe_key=$1', [`difference-notify:${diffSub.id}`])).rows;
+      const status = (await q('SELECT status, difference FROM group_submissions WHERE id=$1', [diffSub.id])).rows[0];
+      const task = tasks[0];
+      const owner = task?.owner_user_id || null;
+      // The owner is a real holder of the verifier role (never the submitter).
+      const ownerIsVerifier = owner
+        ? (await q("SELECT 1 FROM role_assignments WHERE user_id=$1 AND role='verifier' AND status='active' LIMIT 1", [owner])).rowCount > 0
+        : false;
+      const detail = `difference=${first.difference} status=${status.status}/${status.difference} repeat=${second.status} tasks=${tasks.length} owner=${owner ? 'set' : 'missing'} ownerIsVerifier=${ownerIsVerifier} notSubmitter=${owner !== treasurer.id} open=${task?.status} deadline=${Boolean(task?.deadline)} notifications=${notes.length} notifyOwner=${notes[0]?.user_id === owner}`;
+      return first.status === 'difference' && first.difference === -30000 && status.status === 'difference'
+        && second.status === 'difference'
+        && tasks.length === 1 && task.status === 'open' && Boolean(task.deadline)
+        && owner !== treasurer.id && (ownerIsVerifier || owner === verifier.id)
+        && notes.length === 1 && notes[0].user_id === owner && Boolean(notes[0].deadline)
+        ? pass('difference_assigned', 'A payment difference leaves an assigned task with an owner and a deadline', detail)
+        : fail('difference_assigned', 'A payment difference leaves an assigned task with an owner and a deadline', detail);
+    }));
+
+    // R-LN-13 / R-RK-6: the ranking is an internal operational label, carries no
+    // credit score, and says so on its own output.
+    results.push(await safe('ranking_labels', 'The ranking carries no credit score and is labelled an internal operational ranking', async () => {
+      const rank = await computeRanking({ client: { query: q } });
+      const keys = new Set();
+      const walk = (v) => {
+        if (Array.isArray(v)) v.forEach(walk);
+        else if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => { keys.add(k); walk(x); });
+      };
+      walk(rank);
+      const creditKeys = [...keys].filter((k) => /credit/i.test(k));
+      const labelOk = /internal operational ranking/i.test(rank.label) && /not a credit score/i.test(rank.label) && /loan approval/i.test(rank.label);
+      const detail = `label="${rank.label}" creditKeys=${creditKeys.join(',') || 'none'} groups=${rank.groups.length}`;
+      return labelOk && creditKeys.length === 0
+        ? pass('ranking_labels', 'The ranking carries no credit score and is labelled an internal operational ranking', detail)
+        : fail('ranking_labels', 'The ranking carries no credit score and is labelled an internal operational ranking', detail);
+    }));
+
     // Audit chain
     const chain = await verifyAuditChain({ query: q });
     results.push(chain.ok ? pass('audit_chain', 'Audit hash chain integrity', `${chain.entries} entries verified`) : fail('audit_chain', 'Audit hash chain integrity', `Break at seq ${chain.firstBreakAt}`));
@@ -1071,6 +1210,13 @@ export async function runSystemChecks(actor) {
           await client.query('UPDATE payment_entries SET is_demo=true WHERE group_id=$1', [g]);
           await client.query('DELETE FROM payment_entries WHERE group_id=$1', [g]);
         });
+        // Follow-ups point at the submission or loan, so they go first: once
+        // the parent row is gone the linked id no longer resolves.
+        await q(
+          `DELETE FROM tasks WHERE linked_id IN (SELECT id::text FROM group_submissions WHERE group_id=$1)
+             OR linked_id IN (SELECT id::text FROM loan_applications WHERE group_id=$1)`, [g],
+        );
+        await q("DELETE FROM notifications WHERE dedupe_key IN (SELECT 'difference-notify:' || id FROM group_submissions WHERE group_id=$1)", [g]);
         await q('DELETE FROM group_submissions WHERE group_id=$1', [g]);
         await q('DELETE FROM attendance_records WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
         await q('DELETE FROM minutes WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
@@ -1079,13 +1225,13 @@ export async function runSystemChecks(actor) {
         await q('DELETE FROM meeting_documents WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
         await q('DELETE FROM meeting_amendments WHERE meeting_id IN (SELECT id FROM meetings WHERE group_id=$1)', [g]);
         await q('DELETE FROM comments WHERE group_id=$1', [g]);
+        await q('DELETE FROM disputes WHERE group_id=$1', [g]);
         await q('DELETE FROM meetings WHERE group_id=$1', [g]);
         await q('DELETE FROM approval_steps WHERE loan_id IN (SELECT id FROM loan_applications WHERE group_id=$1)', [g]);
         await q('DELETE FROM guarantors WHERE loan_id IN (SELECT id FROM loan_applications WHERE group_id=$1)', [g]);
         await q('DELETE FROM disbursements WHERE loan_id IN (SELECT id FROM loan_applications WHERE group_id=$1)', [g]);
         await q('DELETE FROM loan_applications WHERE group_id=$1', [g]);
         await q('DELETE FROM mock_ledger_accounts WHERE group_id=$1', [g]);
-        await q('DELETE FROM tasks WHERE linked_id IN (SELECT id::text FROM group_submissions WHERE group_id=$1) OR linked_id IN (SELECT id::text FROM loan_applications WHERE group_id=$1)', [g]);
         await q('DELETE FROM leaderships WHERE group_id=$1', [g]);
         await q('DELETE FROM file_objects WHERE group_id=$1', [g]);
         await q('DELETE FROM learning_assignments WHERE group_id=$1', [g]);
@@ -1101,6 +1247,7 @@ export async function runSystemChecks(actor) {
         // The hourly escalation sweep can hand a self-test officer a follow-up
         // task while a run is in progress; drop those before their owner goes.
         await c.query('DELETE FROM tasks WHERE owner_user_id = ANY($1::uuid[])', [ids.users]);
+        await c.query('DELETE FROM notifications WHERE user_id = ANY($1::uuid[])', [ids.users]);
         for (const id of ids.users) {
           await c.query('DELETE FROM idempotency_keys WHERE user_id=$1', [id]);
           await c.query('DELETE FROM users WHERE id=$1', [id]);

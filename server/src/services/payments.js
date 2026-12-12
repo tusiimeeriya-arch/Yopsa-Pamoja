@@ -144,6 +144,27 @@ export async function verifySubmission(caller, input) {
         after: { submitted, received, difference }, scopeType: 'Group', scopeId: group.id,
         reason: 'Submitted total does not match confirmed receipts.',
       });
+      // R-WF-10: the discrepancy stays visible and assigned. One open task and
+      // one notification, both with an owner and a deadline; the dedupe keys
+      // keep a repeated verification from piling up duplicates.
+      const owner = (await client.query(
+        `SELECT ra.user_id FROM role_assignments ra WHERE ra.role='verifier' AND ra.status='active'
+           AND (ra.scope_type='Org' OR ra.scope_id=$1 OR ra.scope_id=$2) AND ra.user_id <> $3
+         ORDER BY ra.scope_type='Group' DESC LIMIT 1`,
+        [group.branch_id, group.id, sub.submitted_by],
+      )).rows[0]?.user_id || caller.user.id;
+      const deadline = addDays(today(), 2);
+      const label = `UGX ${Math.abs(difference).toLocaleString()} ${difference < 0 ? 'short' : 'over'}`;
+      await createTask(client, {
+        title: `Resolve the ${label} on submission ${sub.id}`,
+        ownerUserId: owner, deadline, linkedEntity: 'GroupSubmission', linkedId: sub.id,
+        dedupeKey: `difference:${sub.id}`,
+      });
+      await notify(client, {
+        userId: owner, title: 'Payment difference to resolve',
+        body: `The submitted total does not match confirmed receipts: ${label}.`,
+        deadline, dedupeKey: `difference-notify:${sub.id}`,
+      });
       return { status: 'difference', submitted, received, difference, message: `Received is UGX ${Math.abs(difference).toLocaleString()} ${difference < 0 ? 'short' : 'over'}. Full verification is blocked until this is resolved.` };
     }
     await client.query("UPDATE group_submissions SET status='verified', verified_by=$2, verified_at=now(), difference=0, receipt_total=$3 WHERE id=$1", [sub.id, caller.user.id, received]);
@@ -347,6 +368,9 @@ export async function memberPaymentView(caller) {
   return (await q(
     `SELECT e.id, e.amount, e.category, e.collection_date, g.name AS group_name,
        CASE
+         -- R-WF-11: a member sees an entry as Disputed while their own open
+         -- dispute on it stands, whatever the entry's workflow status is.
+         WHEN EXISTS (SELECT 1 FROM disputes d WHERE d.kind='payment' AND d.entity='PaymentEntry' AND d.entity_id=e.id AND d.status='open') THEN 'Disputed'
          WHEN e.status='draft' THEN 'Pending'
          WHEN e.status='locked' AND s.status='posting_pending' THEN 'Posting pending'
          WHEN e.status='locked' THEN 'Pending'

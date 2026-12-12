@@ -106,9 +106,13 @@ docker compose -f deploy/docker-compose.app.yml up --build db migrate api web
 ## 7. Prove it works
 
 ```powershell
-# In-app: Admin → System checks (25 checks) and Admin → Scheduled jobs
-# Negative tests (9 cases, real HTTP):
+# In-app: Admin → System checks (50 checks) and Admin → Scheduled jobs
+# Negative tests (18 cases, real HTTP):
 docker compose -f deploy/docker-compose.app.yml run --rm --no-deps -e API_BASE=http://api:8080/api api node scripts/negative-tests.mjs
+
+# Workflow tests (4 flows, real HTTP): the meeting register, duplicate people,
+# the confidential dispute route and the learning record.
+docker compose -f deploy/docker-compose.app.yml run --rm --no-deps -e API_BASE=http://api:8080/api api node scripts/workflow-tests.mjs
 
 # Database proofs as the application role (not owner, not superuser):
 docker compose -f deploy/docker-compose.app.yml exec -T db psql -U pamoja_app -d pamoja -f /repo/scripts/db-proof.sql

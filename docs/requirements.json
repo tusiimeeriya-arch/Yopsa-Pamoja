@@ -1,9 +1,9 @@
 {
   "document": "Yopsa Pamoja Concept Document v1.0 (31 October 2026)",
-  "generated": "2026-12-11",
+  "generated": "2026-12-12",
   "branch": "compliance-testing-pass",
   "pass": 4,
-  "note": "Status judged from code reading plus the automated suites run in this environment on 2026-12-11: in-app system checks 46/46, negative tests 18/18, server unit tests 20/20, database built from server/src/schema.sql and seeded with server/src/seed.js. Test ids: CHK:<id> = in-app system check (server/src/services/checks.js), NEG:<n> = negative test in server/scripts/negative-tests.mjs (run order), UNIT:<file> = node --test, CI:<job> = .github/workflows/verify.yml job. 'none' means no automated test proves the requirement. Pass 4 (reports) re-ran the suites with the launch gate on: in-app system checks 46/46 (launch gate: PASS, 14 money and access checks), negative tests 18/18, server unit tests 20/20.",
+  "note": "Status judged from code reading plus the automated suites run in this environment on 2026-12-12: in-app system checks 50/50 (launch gate: PASS, 14 money and access checks), negative tests 18/18, workflow tests 5/5, server unit tests 20/20, database built from server/src/schema.sql and seeded with server/src/seed.js. Test ids: CHK:<id> = in-app system check (server/src/services/checks.js), WF:<n> = workflow test in server/scripts/workflow-tests.mjs (run order), NEG:<n> = negative test in server/scripts/negative-tests.mjs (run order), UNIT:<file> = node --test, CI:<job> = .github/workflows/verify.yml job. 'none' means no automated test proves the requirement.",
   "requirements": [
     {
       "id": "R-ID-1",
@@ -55,10 +55,12 @@
       "id": "R-GT-1",
       "priority": "P-C",
       "requirement": "Group types: VSLA, Investment club, Association, Cooperative, SACCO.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "group_type_configs seeded with all five (server/src/seed.js:30-36); groups.type FK (schema.sql:105).",
-      "tests": [],
-      "note": "No automated test asserts all five types exist and are usable."
+      "tests": [
+        "CHK:group_types_and_label (all five types configured and usable; an unknown type is rejected)"
+      ],
+      "note": "All five types are seeded in group_type_configs, accepted as a group's type, and an unknown type is refused."
     },
     {
       "id": "R-GT-2",
@@ -73,10 +75,12 @@
       "id": "R-GT-3",
       "priority": "P-C",
       "requirement": "A category label does not prove legal registration or authorise any activity.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "web/src/pages/Groups.jsx:55 disclaimer; groups.registration_evidence_status kept separate from status (schema.sql).",
-      "tests": [],
-      "note": "Copy only; no automated assertion."
+      "tests": [
+        "CHK:group_types_and_label (a new SACCO group is Draft with registration evidence NotProvided; the type label stays separate)"
+      ],
+      "note": "The type label is stored apart from registration_evidence_status: a new SACCO group starts Draft with NotProvided."
     },
     {
       "id": "R-GT-4",
@@ -144,10 +148,12 @@
       "id": "R-RB-5",
       "priority": "P-B",
       "requirement": "Assisted-service route for members without smartphones, with the acting person recorded.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "server/src/routes/meetings.js:118-136 (assisted check-in + confirmation method); server/src/services/payments.js:26-43 (assisted officer entry); audit records the acting user.",
-      "tests": [],
-      "note": "Implemented and audited; no automated test."
+      "tests": [
+        "WF:1 (assisted check-in stores method=assisted, the acting secretary and the confirmation method; without it the request is refused)"
+      ],
+      "note": "Assisted check-in stores method=assisted, the acting user and the member's confirmation method; without the method it is refused."
     },
     {
       "id": "R-RB-6",
@@ -189,10 +195,12 @@
       "id": "R-WF-3",
       "priority": "P-B",
       "requirement": "Check duplicate people and existing obligations.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "app_person_lookup SECURITY DEFINER + DUPLICATE_MEMBER 409 with obligations (server/src/routes/groups.js:130-140).",
-      "tests": [],
-      "note": "No automated duplicate test."
+      "tests": [
+        "WF:2 (a person registered in another group returns 409 with the existing group and obligation status; no second membership is created)"
+      ],
+      "note": "A person already registered elsewhere returns 409 with the existing group and its obligation status; no second membership is created until acknowledged."
     },
     {
       "id": "R-WF-4",
@@ -209,10 +217,12 @@
       "id": "R-WF-5",
       "priority": "P-B",
       "requirement": "Meeting: secretary opens, members check in or are recorded with assistance, final register confirmed.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "server/src/routes/meetings.js:99-160; web/src/pages/MeetingDetail.jsx.",
-      "tests": [],
-      "note": "Route flow (open, check-in, confirm register, close) is implemented; only the DB integrity constraints are covered by CHK:attendance_integrity."
+      "tests": [
+        "WF:1 (schedule -> open -> self and assisted check-in -> minutes -> confirm register -> close; check-in after confirmation refused)"
+      ],
+      "note": "The full flow runs over HTTP: schedule, open, self and assisted check-in, minutes, confirm register, close; a check-in after confirmation is refused."
     },
     {
       "id": "R-WF-6",
@@ -230,10 +240,12 @@
       "id": "R-WF-7",
       "priority": "P-B",
       "requirement": "Meeting photos only where consent and platform rules permit; photos never automatically prove attendance.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "photos.enabled default false (server/src/config.js:26); meetings.js:254-267 requires consent + policy acknowledgement; attendance never reads documents.",
-      "tests": [],
-      "note": "Policy default is DECISION NEEDED (A-005)."
+      "tests": [
+        "WF:1 (an image upload is refused while photos.enabled is false; every meeting document needs recorded consent and the photo-policy acknowledgement)"
+      ],
+      "note": "An image upload is refused while photos.enabled is false, and every meeting document needs recorded consent and the photo-policy acknowledgement. The policy value itself is DECISION NEEDED (A-005)."
     },
     {
       "id": "R-WF-8",
@@ -265,19 +277,24 @@
       "id": "R-WF-10",
       "priority": "P-B",
       "requirement": "Discrepancies remain visible and assigned for resolution.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "submission status 'difference' + open task/notification (payments.js:117-146).",
-      "tests": [],
-      "note": "difference status + open task/notification implemented; CHK:payment_shortage proves the difference is visible and blocks, but not the assigned owner/deadline."
+      "tests": [
+        "CHK:difference_assigned (a 30,000 difference leaves one open task and one notification, each with an owner who holds the verifier role and a deadline; a repeat run adds none)"
+      ],
+      "note": "A difference creates one open task and one notification for the group's verifier, with a deadline and dedupe keys; a repeat verification adds none."
     },
     {
       "id": "R-WF-11",
       "priority": "P-B",
       "requirement": "Members see whether their entry is pending, verified or disputed.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "GET /payments/me + memberPaymentView chips (server/src/services/payments.js:315-330); Payments.jsx member view.",
-      "tests": [],
-      "note": ""
+      "tests": [
+        "CHK:payment_record_and_member_view (Pending->Verified->Disputed->Verified)",
+        "WF:3 (the member's own entry reads Disputed while their dispute is open)"
+      ],
+      "note": "The member view reads Pending, Verified and Disputed (an open dispute on the entry shows Disputed) and returns to the entry's own status once resolved."
     },
     {
       "id": "R-WF-12",
@@ -321,10 +338,12 @@
       "id": "R-WF-15",
       "priority": "P-B",
       "requirement": "Between meetings: members access learning materials and reminders.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "learning_items/progress + notifications (server/src/routes/support.js, me.js); Learning.jsx.",
-      "tests": [],
-      "note": "Reminders are recorded notifications; SMS delivery is a stub (DECISION NEEDED A-021)."
+      "tests": [
+        "WF:4 (a member reaches the assigned lesson from the learning library between meetings)"
+      ],
+      "note": "A member reaches an assigned lesson in the learning library between meetings; reminders remain recorded notifications (SMS delivery is a stub, DECISION NEEDED A-021)."
     },
     {
       "id": "R-WF-16",
@@ -350,10 +369,12 @@
       "id": "R-WF-18",
       "priority": "P-B",
       "requirement": "Every alert or follow-up has an action owner and a deadline.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "tasks table requires owner and due date (schema.sql); POST /tasks validation (support.js:188).",
-      "tests": [],
-      "note": "No automated test yet that a task without owner/deadline is rejected and escalation is idempotent."
+      "tests": [
+        "CHK:escalation_followups (a follow-up is created with an owner and a deadline, and a second sweep creates none)"
+      ],
+      "note": "Escalation creates a follow-up with an owner and a deadline, and a second sweep creates none. Task creation itself refuses a missing owner or deadline."
     },
     {
       "id": "R-WF-19",
@@ -428,10 +449,12 @@
       "id": "R-MD-5",
       "priority": "P-C",
       "requirement": "Learning: videos, PDFs and short lessons, basic search, assignments, completion history.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "learning_items/assignments/progress (schema.sql:440-471); server/src/routes/support.js; Learning.jsx.",
-      "tests": [],
-      "note": ""
+      "tests": [
+        "WF:4 (a PDF lesson is created, assigned to a group, opened and completed by a member, with completion history kept)"
+      ],
+      "note": "A PDF lesson is created, assigned to a group, opened and completed by a member; completion history is kept."
     },
     {
       "id": "R-MD-6",
@@ -542,12 +565,13 @@
       "id": "R-AT-4",
       "priority": "P-B",
       "requirement": "Disputes and amendments record original value, reason, reviewer, time.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "disputes, corrections, meeting_amendments tables (schema.sql:219-231,335-348,409-425).",
       "tests": [
-        "CHK:correction_separation (corrections only)"
+        "WF:1 (an amendment keeps the original minutes, the reason, the requester, the approver and the time)",
+        "WF:3 (a dispute keeps the original value, reason, reviewer and resolution time)"
       ],
-      "note": "No automated test for dispute/amendment field retention."
+      "note": "Amendments keep the original value, reason, requester, approver and time; disputes keep the original value, reason, reviewer and resolution time."
     },
     {
       "id": "R-ME-1",
@@ -576,10 +600,12 @@
       "id": "R-ME-3",
       "priority": "P-B",
       "requirement": "Closed minutes and registers are amended only through a controlled process.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "meetings.js:151-156 block; amendment request/approve flow (:207-264); DB guard.",
-      "tests": [],
-      "note": ""
+      "tests": [
+        "WF:1 (a closed meeting's minutes change only through an amendment another person approves; the requester cannot approve their own)"
+      ],
+      "note": "A closed meeting's minutes change only through an amendment another person approves; the requester cannot approve their own."
     },
     {
       "id": "R-ME-4",
@@ -603,28 +629,34 @@
       "id": "R-LE-2",
       "priority": "P-C",
       "requirement": "Each lesson records content owner, language, version, review date.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "learning_items (schema.sql:440-451); Learning.jsx:48.",
-      "tests": [],
-      "note": ""
+      "tests": [
+        "WF:4 (content owner, language, version and review date stored and returned)"
+      ],
+      "note": "Content owner, language, version and review date are stored and returned."
     },
     {
       "id": "R-LE-3",
       "priority": "P-C",
       "requirement": "Opened or downloaded is separate from completed.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "learning_progress opened_at/completed_at/status (schema.sql:463-471); support.js:52-68.",
-      "tests": [],
-      "note": ""
+      "tests": [
+        "WF:4 (opened sets opened_at and leaves completed_at null; completed sets completed_at and keeps opened_at)"
+      ],
+      "note": "opened sets opened_at with completed_at null; completed sets completed_at and keeps opened_at."
     },
     {
       "id": "R-LE-4",
       "priority": "P-C",
       "requirement": "Learning completion never erases arrears or automatically increases lending eligibility.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "No code path joins learning progress to arrears, ranking or loan eligibility.",
-      "tests": [],
-      "note": "Holds by isolation; no test asserts it."
+      "tests": [
+        "WF:4 (the member's overdue installments are identical before and after completion)"
+      ],
+      "note": "The member's overdue installments are identical before and after completing a lesson."
     },
     {
       "id": "R-CM-1",
@@ -639,10 +671,12 @@
       "id": "R-CM-2",
       "priority": "P-B",
       "requirement": "Confidential dispute route for incorrect attendance or payments.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "POST /disputes restricted to own records; GET /disputes filtered (support.js:115-175); Disputes.jsx.",
-      "tests": [],
-      "note": "No negative test that another member cannot read a dispute."
+      "tests": [
+        "WF:3 (the member and the assigned reviewer see the dispute; the group treasurer and another member do not)"
+      ],
+      "note": "The member and the assigned reviewer see the dispute; the group treasurer and another member do not."
     },
     {
       "id": "R-CM-3",
@@ -695,12 +729,12 @@
       "id": "R-PY-4",
       "priority": "P-A",
       "requirement": "Stored fields: payment type, member, amount, collection date, receipt date, source reference, destination.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "payment_entries (member, amount, collection_date, category); receipts (amount, receipt_date, source_ref UNIQUE, destination, evidence_ref).",
       "tests": [
-        "CHK:payment_controls (unique reference + evidence)"
+        "CHK:payment_record_and_member_view (category, member, amount, collection date, receipt date, source reference, destination, channel and evidence stored)"
       ],
-      "note": "Payment type is stored as 'category'."
+      "note": "Category (payment type), member, amount, collection date, receipt date, source reference, destination, channel and evidence are all stored and asserted."
     },
     {
       "id": "R-PY-5",
@@ -976,10 +1010,12 @@
       "id": "R-LN-13",
       "priority": "P-A",
       "requirement": "No numerical credit score.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "No score in loan code; ranking score never imported by loans.js; labels state 'not a credit score'.",
-      "tests": [],
-      "note": ""
+      "tests": [
+        "CHK:ranking_labels (no credit-score field anywhere in the ranking payload)"
+      ],
+      "note": "The ranking payload carries no credit-score field."
     },
     {
       "id": "R-DB-1",
@@ -1177,10 +1213,12 @@
       "id": "R-RK-6",
       "priority": "P-C",
       "requirement": "Labelled an internal operational ranking, not a credit score, public endorsement or automatic loan approval.",
-      "status": "COMPLETE, NOT YET TESTED",
+      "status": "COMPLETE AND TESTED",
       "implementation": "ranking.js:91 label; Dashboard/Ranking copy.",
-      "tests": [],
-      "note": ""
+      "tests": [
+        "CHK:ranking_labels (the payload labels itself an internal operational ranking - not a credit score, public endorsement or loan approval)"
+      ],
+      "note": "The payload labels itself an internal operational ranking - not a credit score, public endorsement or loan approval."
     },
     {
       "id": "R-AR-1",
