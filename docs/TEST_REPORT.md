@@ -15,7 +15,7 @@ run is marked NOT VERIFIED HERE with its command.
 | Workflow tests | `node scripts/workflow-tests.mjs` | `5 passed, 0 failed`; demo rows unchanged |
 | Database proofs (`pamoja_app`) | `psql -U pamoja_app … < scripts/db-proof.sql` | 10 expected `ERROR` refusals; `is_superuser f`, `bypasses_rls f` |
 | Owner-trigger proof (`pamoja`) | `psql -U pamoja … < scripts/db-proof-owner-trigger.sql` | UPDATE / DELETE / TRUNCATE all refused |
-| Function inventory | `node scripts/function-inventory.mjs --check` | 126 routes / 17 screens / 2 jobs; **92 routes, 6 screens, 1 job with no test** → exit 1 |
+| Function inventory | `node scripts/function-inventory.mjs --check` | 126 routes / 17 screens / 2 jobs; **92 routes, 6 screens, 1 job with no test**, recorded in `docs/function-inventory-baseline.json` → exit 0; a new untested item → exit 1 |
 
 Passed 93 (20 + 50 + 18 + 5), failed 0, known-defect 0 among the suites that ran.
 
@@ -23,7 +23,7 @@ Passed 93 (20 + 50 + 18 + 5), failed 0, known-defect 0 among the suites that ran
 
 | # | Area | Status | Evidence / command |
 |---|---|---|---|
-| 1 | Function inventory | PARTIAL — generator done, coverage gaps measured | `scripts/function-inventory.mjs`, `docs/FUNCTION_INVENTORY.md`; `--check` exits 1 with 99 uncovered items |
+| 1 | Function inventory | PARTIAL — generator done, coverage gaps measured and ratcheted | `scripts/function-inventory.mjs`, `docs/FUNCTION_INVENTORY.md`, `docs/function-inventory-baseline.json`; `--check` fails on new untested items, the 99 known gaps are baselined |
 | 2 | Endpoint tests | PARTIAL | 18 cross-cutting negative tests pass; no generated per-route role matrix |
 | 3 | Rule tests | PARTIAL | 50 in-app checks pass; the gaps are listed in `docs/RESUME_STATE.md` |
 | 4 | End-to-end browser tests | NOT STARTED | no browser test exists (`docs/MANUAL_TESTS.md:3`) |

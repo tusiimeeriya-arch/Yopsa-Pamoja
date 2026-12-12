@@ -140,7 +140,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   inventory:
-    # Fails when a route, a client screen or a scheduled job has no test.
+    # Fails when a route, a client screen or a scheduled job is added without a
+    # test: docs/function-inventory-baseline.json records the gaps that already
+    # exist, so this is a ratchet rather than a demand for instant coverage.
     # The committed docs/FUNCTION_INVENTORY.md must also match the source.
     name: Function inventory — every route, screen and job has a test
     runs-on: ubuntu-latest

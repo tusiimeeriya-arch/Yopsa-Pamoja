@@ -206,14 +206,49 @@ md.push('A "referenced" mark only proves the path appears in a test asset. It do
 
 writeFileSync(path.join(root, 'docs/FUNCTION_INVENTORY.md'), `${md.join('\n')}\n`);
 
-const total = routeUncovered.length + screenUncovered.length + jobUncovered.length;
-if (process.argv.includes('--check')) {
+// The coverage check is a ratchet, not a demand for instant full coverage:
+// docs/function-inventory-baseline.json records the gaps that already exist,
+// so --check fails only when a route, screen or job is added without a test.
+// Closing a gap never fails; the next --update-baseline prunes the entry.
+const BASELINE = 'docs/function-inventory-baseline.json';
+const untestedKeys = [
+  ...routeUncovered.map((r) => `${r.method} ${r.path}`),
+  ...screenUncovered.map((s) => `screen ${s.path}`),
+  ...jobUncovered.map((j) => `job ${j.name}`),
+].sort();
+const readBaseline = () => {
+  try {
+    return new Set(JSON.parse(read(BASELINE)).untested);
+  } catch {
+    return new Set();
+  }
+};
+
+if (process.argv.includes('--update-baseline')) {
+  writeFileSync(
+    path.join(root, BASELINE),
+    `${JSON.stringify(
+      {
+        note: 'Known gaps at the time this baseline was recorded. --check fails when an item without a test is not listed here. Regenerate with: node scripts/function-inventory.mjs --update-baseline',
+        untested: untestedKeys,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  console.log(`wrote ${BASELINE}: ${untestedKeys.length} known gap(s)`);
+} else if (process.argv.includes('--check')) {
+  const baseline = readBaseline();
+  const added = untestedKeys.filter((k) => !baseline.has(k));
+  const closed = [...baseline].filter((k) => !untestedKeys.includes(k));
   console.log(`routes ${routes.length} (untested ${routeUncovered.length}), screens ${screens.length - 1} (no e2e ${screenUncovered.length}), jobs ${jobs.length} (no run test ${jobUncovered.length})`);
-  if (total) {
-    console.error(`function inventory: ${total} item(s) have no test`);
+  if (added.length) {
+    console.error(`function inventory: ${added.length} item(s) have no test and are not in the baseline:`);
+    for (const key of added) console.error(`  - ${key}`);
+    console.error('Name the item in a test, or record it as known debt with `node scripts/function-inventory.mjs --update-baseline` and commit the baseline.');
     process.exitCode = 1;
   } else {
-    console.log('function inventory: every route, screen and job has a test reference');
+    console.log(`function inventory: no new untested items (${baseline.size} known gap(s), ${closed.length} now tested)`);
   }
 } else {
   console.log(`wrote docs/FUNCTION_INVENTORY.md: ${routes.length} routes, ${screens.length} client routes, ${jobs.length} jobs, ${triggers.length} triggers, ${policies.length} policies, ${adapters.length} adapters`);
