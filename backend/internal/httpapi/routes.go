@@ -6,7 +6,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/yopsa/pamoja/backend/internal/domain"
 	"github.com/yopsa/pamoja/backend/internal/platform/config"
 	"github.com/yopsa/pamoja/backend/internal/rbac"
 )
@@ -19,7 +18,7 @@ type Deps struct {
 	Config  config.Config
 	Version string
 	Auth    AuthService
-	Domain  *domain.Service
+	Groups  GroupsService
 }
 
 // Route is one entry of the HTTP surface. Routes are declared as data so that
@@ -30,16 +29,19 @@ type Route struct {
 	Pattern string
 	Module  rbac.Module
 	Action  rbac.Action
-	Public  bool // unauthenticated: the client shell, assets, probes, login, refresh.
+	Public  bool // unauthenticated: liveness, readiness, landing page, login, refresh.
 	Handler http.HandlerFunc
 }
 
 // Routes returns the complete HTTP surface for this build.
+//
+// Authentication endpoints are the only public state-changing routes: they
+// mint the session that every other route requires. Group types are public
+// reference data. Every other domain route declares its RBAC module and
+// action here.
 func Routes(d Deps) []Route {
 	return []Route{
 		{Method: http.MethodGet, Pattern: "/", Public: true, Handler: d.handleLanding},
-		{Method: http.MethodGet, Pattern: "/assets/*", Public: true, Handler: d.handleAsset},
-		{Method: http.MethodGet, Pattern: "/favicon.svg", Public: true, Handler: d.handleFavicon},
 		{Method: http.MethodGet, Pattern: "/healthz", Public: true, Handler: d.handleLiveness},
 		{Method: http.MethodGet, Pattern: "/readyz", Public: true, Handler: d.handleReadiness},
 		{Method: http.MethodGet, Pattern: "/api/v1/meta", Public: true, Handler: d.handleMeta},
@@ -51,35 +53,22 @@ func Routes(d Deps) []Route {
 		{Method: http.MethodPost, Pattern: "/api/v1/auth/sessions/{sessionID}/revoke", Module: rbac.ModuleAuth, Action: rbac.ActionRevoke, Handler: d.requireAuth(d.handleRevokeSession)},
 		{Method: http.MethodPost, Pattern: "/api/v1/auth/step-up", Module: rbac.ModuleAuth, Action: rbac.ActionStepUp, Handler: d.requireAuth(d.handleStepUp)},
 
-		{Method: http.MethodGet, Pattern: "/api/v1/me", Module: rbac.ModuleAuth, Action: rbac.ActionView, Handler: d.requireAuth(d.handleMe)},
-		{Method: http.MethodGet, Pattern: "/api/v1/dashboard", Module: rbac.ModuleDashboard, Action: rbac.ActionView, Handler: d.requireAuth(d.handleDashboard)},
-
-		{Method: http.MethodGet, Pattern: "/api/v1/groups", Module: rbac.ModuleRegistration, Action: rbac.ActionView, Handler: d.requireAuth(d.handleGroups)},
+		// P2 registration: identity, organisation and authority.
+		{Method: http.MethodGet, Pattern: "/api/v1/group-types", Public: true, Handler: d.handleListGroupTypes},
+		{Method: http.MethodGet, Pattern: "/api/v1/legal-entities", Module: rbac.ModuleRegistration, Action: rbac.ActionView, Handler: d.requireAuth(d.handleListLegalEntities)},
+		{Method: http.MethodGet, Pattern: "/api/v1/legal-entities/{legalEntityID}/branches", Module: rbac.ModuleRegistration, Action: rbac.ActionView, Handler: d.requireAuth(d.handleListBranches)},
 		{Method: http.MethodPost, Pattern: "/api/v1/groups", Module: rbac.ModuleRegistration, Action: rbac.ActionCreate, Handler: d.requireAuth(d.handleCreateGroup)},
-		{Method: http.MethodGet, Pattern: "/api/v1/groups/{groupID}", Module: rbac.ModuleRegistration, Action: rbac.ActionView, Handler: d.requireAuth(d.handleGroup)},
-		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/activate", Module: rbac.ModuleRegistration, Action: rbac.ActionReviewActivate, Handler: d.requireAuth(d.handleActivateGroup)},
-		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/members", Module: rbac.ModuleRegistration, Action: rbac.ActionCreate, Handler: d.requireAuth(d.handleCreateMember)},
-		{Method: http.MethodPatch, Pattern: "/api/v1/groups/{groupID}/members/{memberID}", Module: rbac.ModuleRegistration, Action: rbac.ActionEditDraft, Handler: d.requireAuth(d.handleUpdateMember)},
-		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/meetings", Module: rbac.ModuleMeetings, Action: rbac.ActionCreate, Handler: d.requireAuth(d.handleCreateMeeting)},
-		{Method: http.MethodPost, Pattern: "/api/v1/meetings/{meetingID}/attendance", Module: rbac.ModuleMeetings, Action: rbac.ActionEditDraft, Handler: d.requireAuth(d.handleSetAttendance)},
-		{Method: http.MethodPost, Pattern: "/api/v1/meetings/{meetingID}/close", Module: rbac.ModuleMeetings, Action: rbac.ActionClose, Handler: d.requireAuth(d.handleCloseMeeting)},
-		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/contributions", Module: rbac.ModulePayments, Action: rbac.ActionCreate, Handler: d.requireAuth(d.handleCreateContribution)},
-		{Method: http.MethodPost, Pattern: "/api/v1/contributions/{contributionID}/verify", Module: rbac.ModulePayments, Action: rbac.ActionVerify, Handler: d.requireAuth(d.handleVerifyContribution)},
-		{Method: http.MethodPost, Pattern: "/api/v1/contributions/{contributionID}/return", Module: rbac.ModulePayments, Action: rbac.ActionReturn, Handler: d.requireAuth(d.handleReturnContribution)},
-
-		{Method: http.MethodGet, Pattern: "/api/v1/loans", Module: rbac.ModuleLoans, Action: rbac.ActionView, Handler: d.requireAuth(d.handleLoans)},
-		{Method: http.MethodPost, Pattern: "/api/v1/loans", Module: rbac.ModuleLoans, Action: rbac.ActionCreate, Handler: d.requireAuth(d.handleCreateLoan)},
-		{Method: http.MethodPost, Pattern: "/api/v1/loans/{loanID}/appraise", Module: rbac.ModuleLoans, Action: rbac.ActionAppraise, Handler: d.requireAuth(d.handleAppraiseLoan)},
-		{Method: http.MethodPost, Pattern: "/api/v1/loans/{loanID}/approve", Module: rbac.ModuleLoans, Action: rbac.ActionApprove, Handler: d.requireAuth(d.handleApproveLoan)},
-		{Method: http.MethodPost, Pattern: "/api/v1/loans/{loanID}/decline", Module: rbac.ModuleLoans, Action: rbac.ActionDecline, Handler: d.requireAuth(d.handleDeclineLoan)},
-		{Method: http.MethodPost, Pattern: "/api/v1/loans/{loanID}/disburse", Module: rbac.ModuleLoans, Action: rbac.ActionDisburse, Handler: d.requireAuth(d.handleDisburseLoan)},
-
-		{Method: http.MethodGet, Pattern: "/api/v1/tasks", Module: rbac.ModuleTasks, Action: rbac.ActionView, Handler: d.requireAuth(d.handleTasks)},
-		{Method: http.MethodPost, Pattern: "/api/v1/tasks", Module: rbac.ModuleTasks, Action: rbac.ActionCreate, Handler: d.requireAuth(d.handleCreateTask)},
-		{Method: http.MethodPost, Pattern: "/api/v1/tasks/{taskID}/close", Module: rbac.ModuleTasks, Action: rbac.ActionClose, Handler: d.requireAuth(d.handleCloseTask)},
-
-		{Method: http.MethodGet, Pattern: "/api/v1/audit", Module: rbac.ModuleAudit, Action: rbac.ActionView, Handler: d.requireAuth(d.handleAudit)},
-		{Method: http.MethodGet, Pattern: "/api/v1/users", Module: rbac.ModuleUsersRoles, Action: rbac.ActionView, Handler: d.requireAuth(d.handleUsers)},
-		{Method: http.MethodGet, Pattern: "/api/v1/reports/portfolio.csv", Module: rbac.ModuleReports, Action: rbac.ActionExport, Handler: d.requireAuth(d.handlePortfolioCSV)},
+		{Method: http.MethodGet, Pattern: "/api/v1/groups", Module: rbac.ModuleRegistration, Action: rbac.ActionView, Handler: d.requireAuth(d.handleListGroups)},
+		{Method: http.MethodGet, Pattern: "/api/v1/groups/{groupID}", Module: rbac.ModuleRegistration, Action: rbac.ActionView, Handler: d.requireAuth(d.handleGetGroup)},
+		{Method: http.MethodPatch, Pattern: "/api/v1/groups/{groupID}", Module: rbac.ModuleRegistration, Action: rbac.ActionEditDraft, Handler: d.requireAuth(d.handleUpdateGroup)},
+		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/submit", Module: rbac.ModuleRegistration, Action: rbac.ActionSubmit, Handler: d.requireAuth(d.handleSubmitGroup)},
+		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/review", Module: rbac.ModuleRegistration, Action: rbac.ActionReviewActivate, Handler: d.requireAuth(d.handleReviewGroup)},
+		{Method: http.MethodGet, Pattern: "/api/v1/groups/{groupID}/members", Module: rbac.ModuleRegistration, Action: rbac.ActionView, Handler: d.requireAuth(d.handleListMemberships)},
+		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/members", Module: rbac.ModuleRegistration, Action: rbac.ActionCreate, Handler: d.requireAuth(d.handleAddMembership)},
+		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/members/{membershipID}/end", Module: rbac.ModuleRegistration, Action: rbac.ActionEditDraft, Handler: d.requireAuth(d.handleEndMembership)},
+		{Method: http.MethodGet, Pattern: "/api/v1/groups/{groupID}/authorities", Module: rbac.ModuleRegistration, Action: rbac.ActionView, Handler: d.requireAuth(d.handleListAuthorities)},
+		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/authorities", Module: rbac.ModuleRegistration, Action: rbac.ActionCreate, Handler: d.requireAuth(d.handleAppointAuthority)},
+		{Method: http.MethodPost, Pattern: "/api/v1/groups/{groupID}/authorities/{authorityID}/end", Module: rbac.ModuleRegistration, Action: rbac.ActionEditDraft, Handler: d.requireAuth(d.handleEndAuthority)},
+		{Method: http.MethodPost, Pattern: "/api/v1/members/{memberID}/consents", Module: rbac.ModuleRegistration, Action: rbac.ActionCreate, Handler: d.requireAuth(d.handleRecordConsent)},
 	}
 }

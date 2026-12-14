@@ -37,6 +37,19 @@ func TestLoadRequiresKeyMaterial(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsShortKeyMaterial(t *testing.T) {
+	for _, key := range []string{"PAMOJA_LOOKUP_KEY", "PAMOJA_MASTER_KEY"} {
+		t.Run(key, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv(key, "too-short")
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), key+" must be at least") {
+				t.Fatalf("expected short %s error, got %v", key, err)
+			}
+		})
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	setRequired(t)
 	t.Setenv("APP_ENV", "")

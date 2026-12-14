@@ -1,0 +1,68 @@
+/*
+ * Responsive layout for Pamoja web.
+ *
+ * This is the single place where breakpoints are defined — do not add media
+ * queries anywhere else. Base styles in app.css are mobile-first (phone), and
+ * the queries below progressively enhance them.
+ *
+ *   phone    < 768px
+ *   tablet   768px – 1023px
+ *   desktop  >= 1024px
+ *   (480px is the one content breakpoint inside the phone range: it is where
+ *   the header has room for the signed-in name and role again.)
+ *
+ * Custom properties cannot be used inside media queries, so the numbers below
+ * are the only breakpoints in the codebase.
+ */
+
+/* ---------- phone-only refinements (< 768px) ---------- */
+@media (max-width: 767px) {
+  .content { padding: 14px 12px calc(24px + env(safe-area-inset-bottom)); }
+  .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+  .form-grid { grid-template-columns: 1fr; }
+  .kv { grid-template-columns: 1fr; gap: 2px; }
+  .kv dt { margin-top: 6px; }
+  .page-title { font-size: 1.3rem; }
+  .login-wrap { padding: 16px 12px calc(16px + env(safe-area-inset-bottom)); }
+  .login-card { padding: 20px; }
+  .toolbar .field { min-width: 0; flex: 1 1 100%; }
+  /* 16px inputs stop iOS from zooming the page when a field gets focus. */
+  .input, select.input, textarea.input { font-size: 16px; }
+  /* Comfortable tap targets. */
+  .link-btn, .pw-toggle { display: inline-flex; align-items: center; min-height: 44px; }
+  .btn-sm { min-height: 44px; }
+  /* Modals fill the phone screen and scroll inside themselves, so the keyboard
+     never hides the submit button (see interactive-widget in index.html). */
+  .modal-backdrop { padding: 8px; }
+  .modal { padding: 18px; border-radius: 14px; max-height: calc(100dvh - 16px); }
+  .modal .row > .btn { flex: 1 1 auto; }
+}
+
+/* ---------- header text returns at 480px ---------- */
+@media (min-width: 480px) {
+  .user-meta { display: block; }
+}
+
+/* ---------- tablet and up (>= 768px) ---------- */
+@media (min-width: 768px) {
+  .content { padding: 20px; }
+  .grid-2, .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kv { grid-template-columns: 150px 1fr; }
+  .login-card { padding: 28px; }
+}
+
+/* ---------- desktop and up (>= 1024px): persistent sidebar ---------- */
+@media (min-width: 1024px) {
+  .app-shell { display: grid; grid-template-columns: var(--sidebar-w) 1fr; }
+  .sidebar {
+    position: sticky; inset: auto; width: auto; height: 100vh;
+    transform: none; visibility: visible; box-shadow: none; z-index: 1;
+    padding: 18px 14px;
+  }
+  .drawer-close, .drawer-backdrop, .menu-btn { display: none; }
+  .btn.header-signout { display: inline-flex; }
+  .content { padding: 22px; }
+  .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

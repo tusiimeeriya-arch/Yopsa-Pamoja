@@ -132,6 +132,9 @@ var sensitiveKeys = map[string]bool{
 	"national_id":   true,
 	"phone":         true,
 	"phone_number":  true,
+	"full_name":     true,
+	"date_of_birth": true,
+	"member_no":     true,
 }
 
 // Redacted is the placeholder written in place of a sensitive value.

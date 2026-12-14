@@ -138,3 +138,18 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+
+  scripts:
+    name: Scripts — shellcheck and monitor credentials
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck (every script, errors)
+        run: shellcheck -S error scripts/*.sh
+      - name: shellcheck (backup and monitor, warnings)
+        run: shellcheck -S warning scripts/backup.sh scripts/restore-drill.sh scripts/monitor.sh scripts/check-monitor-credentials.sh
+      - name: bash -n
+        run: for f in scripts/*.sh; do bash -n "$f"; done
+      # A monitor that cannot list backups must say so, not report "no backup".
+      - name: monitor maps S3 credentials onto AWS_*
+        run: bash scripts/check-monitor-credentials.sh

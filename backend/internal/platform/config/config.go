@@ -175,14 +175,29 @@ func (c Config) validate() error {
 	return c.Auth.validate()
 }
 
+// minKeyMaterial is the shortest accepted key material. Both keys are stretched
+// with SHA-256, so length is the only cheap proxy for entropy: a short key can be
+// guessed from a leaked backup. Generate 32 bytes of random data.
+const minKeyMaterial = 32
+
 func (a Auth) validate() error {
 	switch {
 	case a.TokenSecret == "":
 		return fmt.Errorf("config: AUTH_TOKEN_SECRET is required")
 	case a.LookupKey == "":
-		return fmt.Errorf("config: PAMOJA_LOOKUP_KEY is required")
+		return fmt.Errorf("config: PAMOJA_LOOKUP_KEY is required (generate with: openssl rand -base64 32)")
 	case a.MasterKey == "":
-		return fmt.Errorf("config: PAMOJA_MASTER_KEY is required")
+		return fmt.Errorf("config: PAMOJA_MASTER_KEY is required (generate with: openssl rand -base64 32)")
+	}
+	// Fail fast instead of sealing data with weak material. The master key is the
+	// AES-256-GCM key; the lookup key is the HMAC key for phone lookup hashes.
+	if len(a.MasterKey) < minKeyMaterial {
+		return fmt.Errorf("config: PAMOJA_MASTER_KEY must be at least %d characters (got %d); generate one with: openssl rand -base64 32",
+			minKeyMaterial, len(a.MasterKey))
+	}
+	if len(a.LookupKey) < minKeyMaterial {
+		return fmt.Errorf("config: PAMOJA_LOOKUP_KEY must be at least %d characters (got %d); generate one with: openssl rand -base64 32",
+			minKeyMaterial, len(a.LookupKey))
 	}
 	// T-SEC-05: an access token never lives longer than 15 minutes.
 	if a.AccessTTL <= 0 || a.AccessTTL > 15*time.Minute {
