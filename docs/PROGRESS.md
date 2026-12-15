@@ -293,3 +293,22 @@ Read-only grounding, then tests. No application behaviour was changed.
 **Resume point:** area 2 (per-route endpoint tests), then area 3, then the
 browser and non-functional areas. The inventory `--check` stays red until those
 tests exist; that is the intended signal.
+
+## Pass 14 — second test-only session on PR #27
+
+Grounding first, then tests. No application behaviour was changed, and no
+assertion was deleted, skipped or weakened.
+
+| # | Step | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Branch and PR grounded | done | Session branch started identical to `origin/main` (`0 0`); `git merge --no-edit origin/resume-tests` fast-forwarded to `4449c6c`, now `0` behind / `9` ahead, tree clean. PR #27: 42 files, +5157/−111, `MERGEABLE`, no review threads; 21 checks `SUCCESS` on `4449c6c` (observed `2026-12-15T07:54:14Z`). |
+| 2 | Original tests located and read | done | `server/scripts/system-checks.mjs`, `negative-tests.mjs`, `workflow-tests.mjs`, `server/test/*.test.js` (3 files), `scripts/db-proof.sql`, `scripts/db-proof-owner-trigger.sql`, `scripts/function-inventory.mjs`, `.github/workflows/verify.yml`. The 55-step acceptance script is NOT FOUND in `git ls-files` or `git log --diff-filter=DR`. |
+| 3 | Every suite re-run at the head | done | `# tests 20 / # pass 20 / # fail 0`; `50 passed, 0 failed, 50 total` + `launch gate: PASS (14)`; `18 passed, 0 failed`; `5 passed, 0 failed`; 10 expected `ERROR` refusals as `pamoja_app`; owner-trigger UPDATE/DELETE/TRUNCATE all refused. Demo rows unchanged in every suite (5, 19, 4, 14, 13). |
+| 4 | Inventory gate re-run | done | `node scripts/function-inventory.mjs --check` → `routes 126 (untested 92), screens 16 (no e2e 6), jobs 2 (no run test 1)`; `no new untested items (99 known gap(s), 0 now tested)`, exit 0. |
+| 5 | Known-defects CI job added | done | New `server/scripts/known-defects.mjs` and a `known-defects` job in `.github/workflows/verify.yml` (`continue-on-error: true`). Runner verified in four states (empty, passing, failing, unknown suite) and always exits 0. Workflow YAML parsed: jobs `verify, inventory, known-defects, clock`. |
+| 6 | Test-documentation defect fixed | done | D-002: six run-command paths in `docs/TEST_INVENTORY.md` did not resolve in the checkout. Now repository-relative and re-run in that form. The Step 0(g) reference check prints no `MISSING` line. |
+| 7 | Areas 2–7, 9 | NOT STARTED this pass | No per-route role matrix, no browser suite, no k6/accessibility/restore run. Resume from area 2 in `docs/RESUME_STATE.md`. |
+
+**Resume point:** area 2 (per-route endpoint tests), then area 3, then the
+browser and non-functional areas. The known-defects job exists and is empty, so
+a failing test can now be recorded without turning `verify` red.

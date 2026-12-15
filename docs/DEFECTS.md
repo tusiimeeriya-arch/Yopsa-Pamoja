@@ -34,6 +34,37 @@ fix is marked **FIXED (test harness)** and never weakens an assertion.
 - **Severity:** HIGH (test integrity: a broken run reported success).
 - **Status:** FIXED (test harness).
 
+## D-002 — the test inventory's run commands used paths that do not exist in the checkout
+
+- **Requirement:** none directly; test documentation accuracy.
+- **Test id:** `docs/TEST_INVENTORY.md`, section "How to run each asset".
+- **What the test expects:** every path a test document names must resolve in the
+  repository, so a reader can copy the command.
+- **What happened (raw, before the fix):** the Step 0(g) reference check flagged
+  six paths that exist only inside the container's `/workspace`, which is the
+  `server/` directory, not the repository root:
+
+  ```
+  $ grep -ohE '[A-Za-z0-9_./-]+\.(js|mjs|...)' docs/RESUME_STATE.md docs/TEST_INVENTORY.md \
+    | sort -u | while read f; do [ -e "$f" ] || echo "MISSING: $f"; done
+  MISSING: scripts/negative-tests.mjs
+  MISSING: scripts/system-checks.mjs
+  MISSING: scripts/workflow-tests.mjs
+  MISSING: test/argon-pool.test.js
+  MISSING: test/notify.test.js
+  MISSING: test/password.test.js
+  ```
+
+  The files exist as `server/scripts/…` and `server/test/…`.
+- **Fix:** the run table and asset 4 now use repository-relative paths and state
+  that the test container mounts the whole repository at `/workspace`. The
+  commands were re-run in that form (`node --test server/test/…` → `# tests 20 /
+  # pass 20 / # fail 0`; `node server/scripts/system-checks.mjs` → `50 passed, 0
+  failed`). No assertion changed.
+- **Verified after the fix:** the same self-check prints no `MISSING` line.
+- **Severity:** LOW (documentation only; no test was weakened or hidden).
+- **Status:** FIXED (test documentation).
+
 ## Application defects
 
 None recorded yet. The suites that ran in this session are green (see

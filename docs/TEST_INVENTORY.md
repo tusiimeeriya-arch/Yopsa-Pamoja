@@ -17,14 +17,22 @@ docker compose --project-name app --project-directory "$BASE44_PROJECT_ROOT" \
 
 Then, with `$C` standing for that same `docker compose …` prefix:
 
-| Asset | Command |
+Every path below is **repository-relative** and every command is run from the
+repository root, so each path can be checked with `[ -e <path> ]` in the
+checkout. The test container mounts the whole repository at `/workspace`
+(`docker compose … exec -w /workspace`), which is what makes the `server/…`
+prefixes below resolve.
+
+| Asset | Command (from the repository root) |
 |---|---|
-| Unit tests | `$C exec -T api node --test test/password.test.js test/notify.test.js test/argon-pool.test.js` |
-| In-app system checks (CLI) | `$C exec -T -e ADMIN_DATABASE_URL=<owner-url> api node scripts/system-checks.mjs` |
-| Negative tests | `$C exec -T -e ADMIN_DATABASE_URL=<owner-url> -e API_BASE=http://127.0.0.1:8080/api api node scripts/negative-tests.mjs` |
-| Workflow tests | `$C exec -T -e ADMIN_DATABASE_URL=<owner-url> -e API_BASE=http://127.0.0.1:8080/api api node scripts/workflow-tests.mjs` |
-| Database proofs (application role) | `$C exec -T -e PGPASSWORD=<app-pw> db psql -U pamoja_app -d pamoja -v ON_ERROR_STOP=0 < scripts/db-proof.sql` |
-| Owner-trigger proof | `$C exec -T -e PGPASSWORD=<owner-pw> db psql -U pamoja -d pamoja -v ON_ERROR_STOP=0 < scripts/db-proof-owner-trigger.sql` |
+| Unit tests | `node --test server/test/password.test.js server/test/notify.test.js server/test/argon-pool.test.js` |
+| In-app system checks (CLI) | `node server/scripts/system-checks.mjs` (needs `ADMIN_DATABASE_URL`) |
+| Negative tests | `node server/scripts/negative-tests.mjs` (needs `ADMIN_DATABASE_URL`, `API_BASE`) |
+| Workflow tests | `node server/scripts/workflow-tests.mjs` (needs `ADMIN_DATABASE_URL`, `API_BASE`) |
+| Known-defect reporter | `node server/scripts/known-defects.mjs` (needs `ADMIN_DATABASE_URL`, `API_BASE`) |
+| Database proofs (application role) | `psql -U pamoja_app -d pamoja -v ON_ERROR_STOP=0 -f scripts/db-proof.sql` |
+| Owner-trigger proof | `psql -U pamoja -d pamoja -v ON_ERROR_STOP=0 -f scripts/db-proof-owner-trigger.sql` |
+| Function inventory gate | `node scripts/function-inventory.mjs --check` |
 
 `<owner-url>` is `postgres://pamoja:<POSTGRES_PASSWORD>@db:5432/pamoja`; the
 password is the local development default in the compose file, not a secret.
@@ -53,10 +61,10 @@ in `docker compose logs db` even though the proofs print refusals to psql. An
 `ERROR` line in the database log therefore means a run made before that was in
 place, or a real fault.
 
-The paths after `exec … api node` are **container-relative**: `/workspace` is
-the repository's `server/` directory, so `scripts/system-checks.mjs` is
-`server/scripts/system-checks.mjs` in the checkout, and `test/password.test.js`
-is `server/test/password.test.js`.
+This section previously gave container-relative paths (`/workspace` was the
+`server/` directory), so six of them did not resolve in the checkout. The
+commands above are now repository-relative and were re-run that way; see
+D-002 in `docs/DEFECTS.md`.
 
 ## Assets
 
@@ -105,7 +113,7 @@ is `server/test/password.test.js`.
 
 ### 3. `server/scripts/workflow-tests.mjs`
 
-- **Path:** `server/scripts/workflow-tests.mjs` (341 lines).
+- **Path:** `server/scripts/workflow-tests.mjs` (350 lines).
 - **Run:** command above.
 - **Asserts (representative lines):**
   - `:86` flow 1 — meeting register, assisted check-in, photo consent, approved amendment (cites R-WF-5, R-RB-5, R-WF-7, R-ME-3, R-AT-4)
@@ -124,9 +132,10 @@ is `server/test/password.test.js`.
 
 - **Paths:** `server/test/password.test.js` (3 tests), `server/test/notify.test.js`
   (16 tests), `server/test/argon-pool.test.js` (1 test).
-- **Run:** `$C exec -T api node --test test/password.test.js test/notify.test.js test/argon-pool.test.js`.
-- **Asserts (representative):** `server/test/password.test.js:16` Argon2id
-  `m=19456 t=2 p=1`; `server/test/password.test.js:26` a legacy scrypt hash
+- **Run:** `node --test server/test/password.test.js server/test/notify.test.js server/test/argon-pool.test.js`.
+- **Asserts (representative):** `server/test/password.test.js:16`
+  `assert.ok(stored.startsWith(ARGON2_PREFIX), stored)` — a stored hash carries
+  the Argon2id prefix; `server/test/password.test.js:26` a legacy scrypt hash
   upgrades once on a successful login; `server/test/notify.test.js:48` a missing
   credential refuses the send; `server/test/argon-pool.test.js:16` a CLI process
   that hashes once exits on its own.
@@ -161,7 +170,18 @@ is `server/test/password.test.js`.
   audit and gitleaks. Count floors in `env:`: `MIN_SYSTEM_CHECKS: '50'`,
   `MIN_NEGATIVE_TESTS: '18'`, `MIN_WORKFLOW_TESTS: '4'`, `LAUNCH_GATE: '1'`.
   A second job matrix runs `scripts/clock-proof.sh` for `anchor` and `forward`
-  at 1, 31 and 100 days.
+  at 1, 31 and 100 days. The `inventory` job runs
+  `node scripts/function-inventory.mjs` and `--check`.
+- **`.github/workflows/verify.yml`, job `known-defects`** (added in Pass 14,
+  `continue-on-error: true`): the same PostgreSQL/API setup, then
+  `node server/scripts/known-defects.mjs`. The runner reads
+  `docs/known-defects.json`, groups the entries by suite (`system`, `negative`,
+  `workflow`), runs each named suite and prints which listed ids are still
+  failing. It always exits 0, so a listed defect is reported without blocking
+  the `verify` job. Verified here in four states: empty list → `no tests
+  listed`; passing suite → `suite passes — 1 known defect(s)`; failing suite
+  (`MIN_SYSTEM_CHECKS=999`) → `suite fails … 1 still failing` with
+  `RUNNER_EXIT=0`; unknown suite name → named on stderr, still `RUNNER_EXIT=0`.
 - **`.github/workflows/ci.yml`** runs the Go backend (`gofmt`, `go vet`, `golangci-lint`,
   `go test -race`, coverage gate), security scans, OpenAPI lint, Flutter
   `analyze`/`test`, and shellcheck.
