@@ -27,8 +27,13 @@ app/ios/Pods/
 app/windows/flutter/ephemeral/
 app/coverage/
 
-# Node (OpenAPI tooling)
+# Node (OpenAPI tooling, web client, Playwright)
 node_modules/
+
+# Playwright output
+web/test-results/
+web/playwright-report/
+web/blob-report/
 
 # Logs and dumps
 *.log

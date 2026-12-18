@@ -312,3 +312,12 @@ assertion was deleted, skipped or weakened.
 **Resume point:** area 2 (per-route endpoint tests), then area 3, then the
 browser and non-functional areas. The known-defects job exists and is empty, so
 a failing test can now be recorded without turning `verify` red.
+
+## Pass 15 — browser end-to-end baseline (new account)
+
+| # | Step | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Playwright initialised | done | `web/playwright.config.js`: Chromium, one worker, base URL from `PLAYWRIGHT_BASE_URL` (default `http://localhost:3000`), trace/screenshot/video on failure; `npm run test:e2e` in `web/package.json`; `@playwright/test` added to `web/devDependencies`. |
+| 2 | New-account flow written | done | `web/e2e/new-account.spec.js`: IT admin signs in → Admin → Users → Create staff user (unique `e2e.staff.<ts>@yopsa.test`, temporary password) → the row appears as active → sign out → the new person signs in with the temporary password → forced onto "Set a new password" → `/api/auth/me` returns that email with `mustChangePassword: false` → the session survives a reload. |
+| 3 | Flow run in Chromium | done | `1 passed (8.3s)` against the Node API and Vite client on the test database. The created row read back as `status=active`, `must_change_password=false`, `role=secretary`, `role_status=pending`, which is the maker-checker design. |
+| 4 | Not done | next | No CI job yet; the suite runs manually. A created account cannot be deleted (the schema refuses hard deletes), so run it against a throwaway database and expect one suspended account to remain after a local run. |

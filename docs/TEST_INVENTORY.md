@@ -192,8 +192,9 @@ D-002 in `docs/DEFECTS.md`.
 
 - `docs/TEST_PLAN.md` — test catalogue and gates (read; it names `T-*` ids and
   states the p95 < 500 ms k6 target).
-- `docs/MANUAL_TESTS.md` — manual UI scripts; line 3 states there is no browser
-  test in the repository.
+- `docs/MANUAL_TESTS.md` — manual UI scripts. Line 3 now points at the one
+  browser test that exists: `web/e2e/new-account.spec.js` (Playwright,
+  `cd web && npm run test:e2e`).
 - `docs/REQUIREMENTS_TRACEABILITY.md` and `docs/requirements.json` — 136
   requirements; current statuses: 86 `COMPLETE AND TESTED`, 21 `COMPLETE, NOT
   YET TESTED`, 22 `PARTIAL`, 5 `MISSING`, 2 `DECISION NEEDED`.
@@ -515,4 +516,8 @@ root is mounted at `/repo` and `/workspace` is `server/`, so `cd /repo` first;
   `docker run --rm -v "$PWD/backend:/app" -w /app golang:1.26 go test -race ./...`
   (needs network to pull the image).
 - Flutter client tests (`app/`) — no Flutter SDK. Command: `flutter test` in `app/`.
-- Browser end-to-end tests — none exist in the repository (`docs/MANUAL_TESTS.md:3`).
+- Browser end-to-end tests — one exists: `web/e2e/new-account.spec.js` drives the
+  new-account flow in Chromium with `cd web && npm run test:e2e` against a
+  running web client and API (ran here, see `docs/PROGRESS.md`). Every other
+  screen is still manual. The function inventory does not scan `web/e2e`, so
+  those runs do not count towards the 92 untested routes.
