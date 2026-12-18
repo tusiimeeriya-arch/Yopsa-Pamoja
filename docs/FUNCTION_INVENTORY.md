@@ -29,7 +29,7 @@ Totals: **126 API routes**, **17 client routes** (including the not-found catch-
 | POST | `/admin/policies` | server/src/routes/admin.js:260 | management | — | — | NO TEST |
 | GET | `/admin/jobs` | server/src/routes/admin.js:279 | service-enforced | — | — | NO TEST |
 | GET | `/admin/exceptions` | server/src/routes/admin.js:292 | service-enforced | — | — | NO TEST |
-| POST | `/admin/exceptions/:id/resolve` | server/src/routes/admin.js:299 | it_admin|management, management, verifier | — | — | NO TEST |
+| POST | `/admin/exceptions/:id/resolve` | server/src/routes/admin.js:299 | it_admin\|management, management, verifier | — | — | NO TEST |
 | POST | `/login` | server/src/routes/auth.js:9 | service-enforced | — | — | referenced |
 | POST | `/logout` | server/src/routes/auth.js:14 | service-enforced | — | — | NO TEST |
 | GET | `/me` | server/src/routes/auth.js:19 | service-enforced | — | — | referenced |
@@ -43,25 +43,25 @@ Totals: **126 API routes**, **17 client routes** (including the not-found catch-
 | GET | `/dashboard/drill` | server/src/routes/dashboard.js:21 | auditor, credit_approver, field_officer, it_admin, management, verifier | — | — | NO TEST |
 | GET | `/dashboard/export` | server/src/routes/dashboard.js:28 | auditor, credit_approver, field_officer, it_admin, management, verifier | — | — | NO TEST |
 | GET | `/ranking` | server/src/routes/dashboard.js:43 | auditor, credit_approver, field_officer, it_admin, management | — | — | referenced |
-| POST | `/ranking/snapshot` | server/src/routes/dashboard.js:50 | credit_approver, it_admin|management, management | — | — | NO TEST |
-| GET | `/ranking/policies` | server/src/routes/dashboard.js:59 | auditor, credit_approver, it_admin|management, management | — | — | NO TEST |
+| POST | `/ranking/snapshot` | server/src/routes/dashboard.js:50 | credit_approver, it_admin\|management, management | — | — | NO TEST |
+| GET | `/ranking/policies` | server/src/routes/dashboard.js:59 | auditor, credit_approver, it_admin\|management, management | — | — | NO TEST |
 | POST | `/ranking/policies` | server/src/routes/dashboard.js:66 | management | — | — | NO TEST |
 | POST | `/ranking/policies/:id/approve` | server/src/routes/dashboard.js:81 | management | — | — | NO TEST |
-| GET | `/groups` | server/src/routes/groups.js:46 | field_officer, it_admin|management | — | — | referenced |
+| GET | `/groups` | server/src/routes/groups.js:46 | field_officer, it_admin\|management | — | — | referenced |
 | POST | `/groups` | server/src/routes/groups.js:61 | field_officer | — | — | referenced |
-| GET | `/groups/:id` | server/src/routes/groups.js:79 | auditor, chairperson, field_officer, it_admin|management, management, secretary, treasurer, verifier | — | — | NO TEST |
+| GET | `/groups/:id` | server/src/routes/groups.js:79 | auditor, chairperson, field_officer, it_admin\|management, management, secretary, treasurer, verifier | — | — | NO TEST |
 | POST | `/groups/:id/members` | server/src/routes/groups.js:117 | service-enforced | — | — | NO TEST |
 | POST | `/groups/:id/members/:membershipId/end` | server/src/routes/groups.js:165 | service-enforced | — | — | NO TEST |
 | POST | `/groups/:id/members/:membershipId/update` | server/src/routes/groups.js:181 | service-enforced | — | — | NO TEST |
 | POST | `/groups/:id/leadership` | server/src/routes/groups.js:207 | service-enforced | — | — | NO TEST |
 | POST | `/groups/:id/submit` | server/src/routes/groups.js:230 | service-enforced | — | — | NO TEST |
 | POST | `/groups/:id/review` | server/src/routes/groups.js:242 | field_officer, management | — | — | NO TEST |
-| POST | `/groups/:id/activate` | server/src/routes/groups.js:261 | field_officer, it_admin|management | — | — | NO TEST |
+| POST | `/groups/:id/activate` | server/src/routes/groups.js:261 | field_officer, it_admin\|management | — | — | NO TEST |
 | POST | `/groups/:id/documents` | server/src/routes/groups.js:274 | service-enforced | — | — | NO TEST |
 | GET | `/files/:id` | server/src/routes/groups.js:294 | service-enforced | — | — | NO TEST |
-| GET | `/persons` | server/src/routes/groups.js:309 | chairperson, field_officer, it_admin|management, secretary, treasurer, verifier | — | — | referenced |
+| GET | `/persons` | server/src/routes/groups.js:309 | chairperson, field_officer, it_admin\|management, secretary, treasurer, verifier | — | — | referenced |
 | GET | `/branches` | server/src/routes/groups.js:321 | service-enforced | — | — | NO TEST |
-| GET | `/directory/users` | server/src/routes/groups.js:326 | credit_approver, field_officer, it_admin, it_admin|management, management, verifier | — | — | NO TEST |
+| GET | `/directory/users` | server/src/routes/groups.js:326 | credit_approver, field_officer, it_admin, it_admin\|management, management, verifier | — | — | NO TEST |
 | GET | `/loans` | server/src/routes/loans.js:14 | service-enforced | — | — | referenced |
 | POST | `/loans` | server/src/routes/loans.js:27 | service-enforced | — | — | referenced |
 | GET | `/loans/:id` | server/src/routes/loans.js:33 | chairperson, credit_approver, field_officer, verifier | — | — | NO TEST |
@@ -83,7 +83,7 @@ Totals: **126 API routes**, **17 client routes** (including the not-found catch-
 | POST | `/notifications/:id/read` | server/src/routes/me.js:134 | service-enforced | — | — | NO TEST |
 | GET | `/meetings` | server/src/routes/meetings.js:54 | service-enforced | — | — | referenced |
 | POST | `/meetings` | server/src/routes/meetings.js:67 | chairperson, field_officer | — | — | referenced |
-| GET | `/meetings/:id` | server/src/routes/meetings.js:100 | auditor, chairperson, field_officer, it_admin|management, management | — | — | NO TEST |
+| GET | `/meetings/:id` | server/src/routes/meetings.js:100 | auditor, chairperson, field_officer, it_admin\|management, management | — | — | NO TEST |
 | POST | `/meetings/:id/open` | server/src/routes/meetings.js:138 | service-enforced | — | — | NO TEST |
 | POST | `/meetings/:id/check-in` | server/src/routes/meetings.js:150 | field_officer | — | — | NO TEST |
 | POST | `/meetings/:id/confirm-register` | server/src/routes/meetings.js:180 | service-enforced | — | — | NO TEST |
@@ -95,12 +95,12 @@ Totals: **126 API routes**, **17 client routes** (including the not-found catch-
 | POST | `/meetings/:id/amendments` | server/src/routes/meetings.js:268 | chairperson, field_officer | — | — | NO TEST |
 | POST | `/meetings/:id/amendments/:amendmentId/approve` | server/src/routes/meetings.js:292 | field_officer | — | — | NO TEST |
 | POST | `/meetings/:id/documents` | server/src/routes/meetings.js:319 | service-enforced | — | — | NO TEST |
-| GET | `/groups/:id/attendance` | server/src/routes/meetings.js:340 | auditor, chairperson, field_officer, it_admin|management, management, secretary, treasurer, verifier | — | — | NO TEST |
-| GET | `/payments/entries` | server/src/routes/payments.js:17 | auditor, chairperson, field_officer, it_admin|management, management, treasurer, verifier | — | — | referenced |
+| GET | `/groups/:id/attendance` | server/src/routes/meetings.js:340 | auditor, chairperson, field_officer, it_admin\|management, management, secretary, treasurer, verifier | — | — | NO TEST |
+| GET | `/payments/entries` | server/src/routes/payments.js:17 | auditor, chairperson, field_officer, it_admin\|management, management, treasurer, verifier | — | — | referenced |
 | POST | `/payments/entries` | server/src/routes/payments.js:37 | service-enforced | — | — | referenced |
 | POST | `/payments/submissions` | server/src/routes/payments.js:43 | service-enforced | — | — | referenced |
-| GET | `/payments/submissions` | server/src/routes/payments.js:49 | auditor, chairperson, field_officer, it_admin|management, management, treasurer, verifier | — | — | referenced |
-| GET | `/payments/submissions/:id` | server/src/routes/payments.js:71 | auditor, chairperson, field_officer, it_admin|management, management, treasurer, verifier | — | — | NO TEST |
+| GET | `/payments/submissions` | server/src/routes/payments.js:49 | auditor, chairperson, field_officer, it_admin\|management, management, treasurer, verifier | — | — | referenced |
+| GET | `/payments/submissions/:id` | server/src/routes/payments.js:71 | auditor, chairperson, field_officer, it_admin\|management, management, treasurer, verifier | — | — | NO TEST |
 | POST | `/payments/receipts` | server/src/routes/payments.js:87 | service-enforced | — | — | referenced |
 | POST | `/payments/provider-events` | server/src/routes/payments.js:95 | service-enforced | — | — | NO TEST |
 | POST | `/payments/submissions/:id/verify` | server/src/routes/payments.js:101 | service-enforced | — | — | NO TEST |
@@ -109,9 +109,9 @@ Totals: **126 API routes**, **17 client routes** (including the not-found catch-
 | POST | `/payments/submissions/:id/post` | server/src/routes/payments.js:121 | service-enforced | — | — | NO TEST |
 | POST | `/payments/corrections` | server/src/routes/payments.js:128 | service-enforced | — | — | NO TEST |
 | POST | `/payments/corrections/:id/approve` | server/src/routes/payments.js:134 | service-enforced | — | — | NO TEST |
-| GET | `/payments/corrections` | server/src/routes/payments.js:141 | it_admin|management, treasurer, verifier | — | — | NO TEST |
+| GET | `/payments/corrections` | server/src/routes/payments.js:141 | it_admin\|management, treasurer, verifier | — | — | NO TEST |
 | GET | `/payments/queues` | server/src/routes/payments.js:150 | verifier | — | — | NO TEST |
-| GET | `/payments/ledger` | server/src/routes/payments.js:163 | auditor, chairperson, field_officer, it_admin|management, management, treasurer, verifier | — | — | NO TEST |
+| GET | `/payments/ledger` | server/src/routes/payments.js:163 | auditor, chairperson, field_officer, it_admin\|management, management, treasurer, verifier | — | — | NO TEST |
 | GET | `/payments/me` | server/src/routes/payments.js:175 | service-enforced | — | — | NO TEST |
 | GET | `/payments/cash` | server/src/routes/payments.js:183 | service-enforced | — | — | NO TEST |
 | POST | `/payments/cash/:receiptId/handover` | server/src/routes/payments.js:188 | service-enforced | — | — | NO TEST |
@@ -121,16 +121,16 @@ Totals: **126 API routes**, **17 client routes** (including the not-found catch-
 | POST | `/learning` | server/src/routes/support.js:30 | management | — | — | referenced |
 | POST | `/learning/:id/assign` | server/src/routes/support.js:41 | management | — | — | NO TEST |
 | POST | `/learning/:id/progress` | server/src/routes/support.js:52 | service-enforced | — | — | NO TEST |
-| GET | `/comments` | server/src/routes/support.js:72 | auditor, chairperson, field_officer, it_admin|management, management, secretary | — | — | referenced |
+| GET | `/comments` | server/src/routes/support.js:72 | auditor, chairperson, field_officer, it_admin\|management, management, secretary | — | — | referenced |
 | POST | `/comments` | server/src/routes/support.js:86 | service-enforced | — | — | referenced |
-| POST | `/comments/:id/moderate` | server/src/routes/support.js:110 | field_officer, it_admin|management, management | — | — | NO TEST |
-| GET | `/disputes` | server/src/routes/support.js:125 | auditor, field_officer, it_admin|management, management, verifier | — | — | referenced |
+| POST | `/comments/:id/moderate` | server/src/routes/support.js:110 | field_officer, it_admin\|management, management | — | — | NO TEST |
+| GET | `/disputes` | server/src/routes/support.js:125 | auditor, field_officer, it_admin\|management, management, verifier | — | — | referenced |
 | POST | `/disputes` | server/src/routes/support.js:136 | service-enforced | — | — | referenced |
-| POST | `/disputes/:id/resolve` | server/src/routes/support.js:172 | field_officer, it_admin|management, management, verifier | — | — | NO TEST |
-| GET | `/tasks` | server/src/routes/support.js:188 | credit_approver, field_officer, it_admin|management, management, verifier | — | — | NO TEST |
-| POST | `/tasks` | server/src/routes/support.js:198 | credit_approver, field_officer, it_admin|management, management, verifier | — | — | NO TEST |
-| POST | `/tasks/:id/complete` | server/src/routes/support.js:213 | it_admin|management | — | — | NO TEST |
-| POST | `/jobs/escalate` | server/src/routes/support.js:222 | it_admin|management | — | — | NO TEST |
+| POST | `/disputes/:id/resolve` | server/src/routes/support.js:172 | field_officer, it_admin\|management, management, verifier | — | — | NO TEST |
+| GET | `/tasks` | server/src/routes/support.js:188 | credit_approver, field_officer, it_admin\|management, management, verifier | — | — | NO TEST |
+| POST | `/tasks` | server/src/routes/support.js:198 | credit_approver, field_officer, it_admin\|management, management, verifier | — | — | NO TEST |
+| POST | `/tasks/:id/complete` | server/src/routes/support.js:213 | it_admin\|management | — | — | NO TEST |
+| POST | `/jobs/escalate` | server/src/routes/support.js:222 | it_admin\|management | — | — | NO TEST |
 | GET | `/api/health` | server/src/index.js:56 | service-enforced | — | — | NO TEST |
 | GET | `/api/ready` | server/src/index.js:63 | service-enforced | — | — | NO TEST |
 | GET | `/api/public/config` | server/src/index.js:73 | service-enforced | — | — | NO TEST |

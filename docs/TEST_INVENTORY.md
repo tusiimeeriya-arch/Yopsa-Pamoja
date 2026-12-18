@@ -242,10 +242,10 @@ The inventory's one-time-code column has the same blind spot: it looks for
 `POST /admin/policies`). Treat every control column as a hint and read the
 handler before writing the test.
 
-Known rendering defect in the generated file: a roles list can contain
-`it_admin|management` (from `isAdmin`), and that `|` splits the cell in the
-`docs/FUNCTION_INVENTORY.md` table. Read that file's raw text, not the rendered
-table, until the generator escapes it.
+The generated file escapes a `|` inside a roles cell, so a list such as
+`it_admin|management` (from `isAdmin`) no longer splits the table: the raw text
+reads `it_admin\|management` and the rendered table shows `it_admin|management`,
+with the same seven columns on every row.
 
 ### Order to take them
 

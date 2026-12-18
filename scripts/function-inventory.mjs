@@ -127,6 +127,9 @@ const ADAPTERS = [
 const adapters = ADAPTERS.filter((a) => existsSync(path.join(root, a.file)));
 
 const covered = (needle) => testText.includes(needle);
+// A roles cell can hold `it_admin|management` (from isAdmin); an unescaped pipe
+// ends the markdown table cell and shifts every column after it.
+const cell = (value) => String(value).replace(/\|/g, '\\|');
 const routeUncovered = routes.filter((r) => !covered(r.path));
 const screenUncovered = screens.filter((s) => s.path !== '*' && !covered(s.path));
 const jobUncovered = jobs.filter((j) => !covered(j.name));
@@ -145,7 +148,7 @@ md.push('');
 md.push('| Method | Path | Source | Roles named in the route | Idempotency | One-time code | Tested |');
 md.push('|---|---|---|---|---|---|---|');
 for (const r of routes) {
-  md.push(`| ${r.method} | \`${r.path}\` | ${r.source} | ${r.roles.join(', ') || 'service-enforced'} | ${r.idempotency} | ${r.otp} | ${covered(r.path) ? 'referenced' : 'NO TEST'} |`);
+  md.push(`| ${r.method} | \`${r.path}\` | ${r.source} | ${cell(r.roles.join(', ') || 'service-enforced')} | ${r.idempotency} | ${r.otp} | ${covered(r.path) ? 'referenced' : 'NO TEST'} |`);
 }
 md.push('');
 md.push('## Client screens');
