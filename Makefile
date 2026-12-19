@@ -6,7 +6,7 @@ GO := docker run --rm -v "$(CURDIR):/workspace" -w /workspace/backend -v pamoja-
 LINT_IMAGE ?= golangci/golangci-lint:v2.15.0
 DEV_COMPOSE := docker compose -f deploy/docker-compose.dev.yml
 
-.PHONY: help setup dev dev-down logs migrate test coverage lint fmt scan build rbac-doc audit-verify openapi-lint clean
+.PHONY: help setup dev dev-down logs migrate seed test coverage lint fmt scan build rbac-doc audit-verify openapi-lint clean
 
 help: ## Show the available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -26,6 +26,11 @@ logs: ## Follow API and worker logs
 
 migrate: ## Apply pending migrations against the local stack
 	$(DEV_COMPOSE) run --rm migrate
+
+seed: ## Load idempotent registration demo data (dev stack must be running)
+	$(DEV_COMPOSE) run --rm --no-deps \
+		-e SEED_DATABASE_URL='postgres://pamoja:pamoja_dev_password@db:5432/pamoja?sslmode=disable' \
+		api go run ./cmd/seed
 
 test: ## Run all Go tests with the race detector
 	$(GO) go test -race ./...
