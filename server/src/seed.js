@@ -278,10 +278,16 @@ async function main() {
 
     // loans at every stage
     const mkLoan = async (group, status, amount, extra = {}) => {
+      // A loan past the appraisal carries the borrower verification the chain
+      // requires before approval (migration 0004).
+      const verified = ['OperationsReview', 'Approved', 'OfferIssued', 'GroupAccepted', 'Disbursed', 'Declined'].includes(status);
       const l = (await c.query(
-        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, existing_debts, cash_flow, member_allocation, security, guarantees, status, created_by, authorised_person_id, resolution_ref, quorum_evidence_ref, approved_by, approved_at, offered_at, accepted_at, disbursed_at, is_demo, demo_batch)
-         VALUES ($1,'group_loan',$2,$3,12,'Weekly member savings and business sales',$4,'Stable weekly cash flow','Equal shares','Group savings and guarantors','Group guarantee and member savings',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,true,$15) RETURNING *`,
-        [group.id, amount, extra.purpose || 'Working capital for member businesses', Number(extra.existingDebts || 0), status, extra.createdBy || chair.id, extra.rep || membersByGroup[group.id][0].person.id, extra.resolution || crypto.randomUUID(), extra.quorum || crypto.randomUUID(), extra.approvedBy || null, extra.approvedAt || null, extra.offeredAt || null, extra.acceptedAt || null, extra.disbursedAt || null, BATCH],
+        `INSERT INTO loan_applications (group_id, product, amount, purpose, term_months, repayment_source, existing_debts, cash_flow, member_allocation, security, guarantees, status, created_by, authorised_person_id, resolution_ref, quorum_evidence_ref, approved_by, approved_at, offered_at, accepted_at, disbursed_at, is_demo, demo_batch,
+           borrower_type, liability_structure, borrower_verified_by, borrower_verified_at, borrower_verification_ref)
+         VALUES ($1,'group_loan',$2,$3,12,'Weekly member savings and business sales',$4,'Stable weekly cash flow','Equal shares','Group savings and guarantors','Group guarantee and member savings',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,true,$15,
+           'group','Group guarantee and member savings; no collective guarantee assumed',$16,$17,$18) RETURNING *`,
+        [group.id, amount, extra.purpose || 'Working capital for member businesses', Number(extra.existingDebts || 0), status, extra.createdBy || chair.id, extra.rep || membersByGroup[group.id][0].person.id, extra.resolution || crypto.randomUUID(), extra.quorum || crypto.randomUUID(), extra.approvedBy || null, extra.approvedAt || null, extra.offeredAt || null, extra.acceptedAt || null, extra.disbursedAt || null, BATCH,
+          verified ? (extra.verifiedBy || officer.id) : null, verified ? (extra.verifiedAt || new Date()) : null, verified ? `KYC-DEMO-${status}` : null],
       )).rows[0];
       return l;
     };

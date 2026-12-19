@@ -20,6 +20,7 @@ export default function MeetingDetail() {
   const [doc, setDoc] = useState({ consentFlag: false, photoPolicyAck: false });
   const [dispute, setDispute] = useState(null);
   const [reason, setReason] = useState('');
+  const [comment, setComment] = useState('');
   const online = navigator.onLine;
 
   const load = async () => {
@@ -68,7 +69,7 @@ export default function MeetingDetail() {
 
   if (!data && !error) return <Loading rows={4} />;
   if (error) return <ErrorBox error={error} />;
-  const { meeting, group, register, minutes: mins, resolutions, actionItems, documents, amendments, permissions } = data;
+  const { meeting, group, register, minutes: mins, resolutions, actionItems, documents, amendments, comments, officers, permissions } = data;
   const myRow = register.find((r) => r.person_id === permissions.myPersonId);
 
   return (
@@ -77,7 +78,7 @@ export default function MeetingDetail() {
       {!online && <div className="alert warn">You are offline. Check-in, register confirmation and closing need the server. Attendance can be saved as a draft.</div>}
       <div className="grid grid-2">
         <Card title="Meeting actions">
-          <Summary items={[['Status', <StatusChip status={meeting.status} />], ['Opened', dateTime(meeting.opened_at)], ['Register confirmed', dateTime(meeting.register_confirmed_at)], ['Closed', dateTime(meeting.closed_at)], ['Cancelled reason', meeting.cancel_reason || '—']]} />
+          <Summary items={[['Status', <StatusChip status={meeting.status} />], ['Secretary', officers.secretary_name || '—'], ['Chairperson', officers.chairperson_name || '—'], ['Opened', dateTime(meeting.opened_at)], ['Register confirmed', dateTime(meeting.register_confirmed_at)], ['Closed', dateTime(meeting.closed_at)], ['Cancelled reason', meeting.cancel_reason || '—']]} />
           <div className="row mt-2">
             {meeting.status === 'scheduled' && permissions.isSecretary && <button className="btn" disabled={busy} onClick={() => act(() => post(`/meetings/${id}/open`, {}), 'Meeting opened.')}>Open meeting</button>}
             {meeting.status === 'open' && permissions.isSecretary && <button className="btn btn-green" disabled={busy || !online} onClick={() => act(() => post(`/meetings/${id}/confirm-register`, {}), 'Register confirmed and locked.')}>Confirm register</button>}
@@ -115,6 +116,14 @@ export default function MeetingDetail() {
       <Card title="Action items" sub="Every action needs an owner and a deadline." className="mt-2">
         {actionItems.length === 0 ? <p className="muted small">No action items.</p> : <div className="table-wrap"><table><thead><tr><th>Action</th><th>Owner</th><th>Deadline</th><th>Status</th></tr></thead><tbody>{actionItems.map((a) => <tr key={a.id}><td>{a.title}</td><td>{register.find((r) => r.person_id === a.owner_person_id)?.full_name || '—'}</td><td>{date(a.deadline)}</td><td><StatusChip status={a.status} /></td></tr>)}</tbody></table></div>}
         {permissions.canManage && <form onSubmit={addAction} className="form-grid mt-2"><Field label="Action" htmlFor="ai-title"><input id="ai-title" className="input" value={action.title} onChange={(e) => setAction((f) => ({ ...f, title: e.target.value }))} required /></Field><Field label="Owner" htmlFor="ai-owner"><select id="ai-owner" className="input" value={action.ownerPersonId} onChange={(e) => setAction((f) => ({ ...f, ownerPersonId: e.target.value }))} required><option value="">Select</option>{register.map((r) => <option key={r.person_id} value={r.person_id}>{r.full_name}</option>)}</select></Field><Field label="Deadline" htmlFor="ai-deadline"><input id="ai-deadline" className="input" type="date" value={action.deadline} onChange={(e) => setAction((f) => ({ ...f, deadline: e.target.value }))} required /></Field><div className="row end" style={{ alignSelf: 'end' }}><button className="btn btn-secondary" disabled={busy || !action.title || !action.ownerPersonId || !action.deadline}>Add action</button></div></form>}
+      </Card>
+
+      <Card title="Comments on this meeting" sub="A comment belongs to this meeting, not only to the group." className="mt-2">
+        {comments?.length === 0 ? <p className="muted small">No comments.</p> : (comments || []).map((c) => <div className="alert info" key={c.id}><div>{c.body}</div><div className="small muted">{c.author_name} · {dateTime(c.created_at)}</div></div>)}
+        <form className="mt-2" onSubmit={async (e) => { e.preventDefault(); await act(() => post('/comments', { groupId: group.id, meetingId: id, body: comment }), 'Comment added to this meeting.'); setComment(''); }}>
+          <Field label="Add a comment" htmlFor="mt-comment"><textarea id="mt-comment" className="input" value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
+          <button className="btn btn-secondary" disabled={busy || comment.trim().length < 2}>Post comment</button>
+        </form>
       </Card>
 
       <Card title="Meeting documents" sub="Consent and the group photo policy are required. A photo never proves attendance." className="mt-2" actions={permissions.isSecretary && <button className="btn btn-sm" onClick={() => setModal('document')}>Upload</button>}>

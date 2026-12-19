@@ -76,7 +76,9 @@ router.get('/comments', asyncHandler(async (req, res) => {
   const privileged = hasRole(caller, ['field_officer', 'management', 'auditor', 'chairperson', 'secretary'], { groupId: group.id, branchId: group.branch_id }) || isAdmin(caller);
   const rows = (await q(
     `SELECT c.*, u.full_name AS author_name FROM comments c JOIN users u ON u.id=c.author_user_id
-     WHERE c.group_id=$1 AND (c.visibility='group' OR $2) ORDER BY c.created_at DESC LIMIT 100`, [group.id, privileged],
+     WHERE c.group_id=$1 AND (c.visibility='group' OR $2) ${req.query.meetingId ? 'AND c.meeting_id=$3' : ''}
+     ORDER BY c.created_at DESC LIMIT 100`,
+    req.query.meetingId ? [group.id, privileged, req.query.meetingId] : [group.id, privileged],
   )).rows;
   res.json({ comments: rows, canModerate: privileged });
 }));
@@ -87,12 +89,20 @@ router.post('/comments', asyncHandler(async (req, res) => {
   if (!(await canAccessGroup(caller, group))) throw forbidden();
   const body = str(req.body.body, 'Comment', { min: 2, max: 2000 });
   const visibility = oneOf(req.body.visibility || 'group', ['group', 'restricted'], 'Visibility');
+  // R-WF-6: a comment may be attached to one meeting of this group.
+  let meetingId = null;
+  if (req.body.meetingId) {
+    const meeting = (await q('SELECT id, group_id FROM meetings WHERE id=$1', [str(req.body.meetingId, 'Meeting', { max: 60 })])).rows[0];
+    if (!meeting) throw notFound('Meeting not found.');
+    if (meeting.group_id !== group.id) throw badRequest('The meeting belongs to a different group.');
+    meetingId = meeting.id;
+  }
   return tx(async (client) => {
     const c = (await client.query(
-      'INSERT INTO comments (group_id, body, visibility, author_user_id) VALUES ($1,$2,$3,$4) RETURNING *',
-      [group.id, body, visibility, caller.user.id],
+      'INSERT INTO comments (group_id, meeting_id, body, visibility, author_user_id) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+      [group.id, meetingId, body, visibility, caller.user.id],
     )).rows[0];
-    await writeAudit(client, caller, { action: 'comment.create', entity: 'Comment', entityId: c.id, after: { groupId: group.id, visibility }, scopeType: 'Group', scopeId: group.id });
+    await writeAudit(client, caller, { action: 'comment.create', entity: 'Comment', entityId: c.id, after: { groupId: group.id, meetingId, visibility }, scopeType: 'Group', scopeId: group.id });
     res.status(201).json({ comment: c });
   });
 }));

@@ -1,7 +1,9 @@
 # Manual test scripts (UI-only items)
 
-These items are visual or interaction-only. There is no browser test in the
-repository, so each has an exact script below. Run them against the demo seed
+These items are visual or interaction-only. The one browser test in the
+repository covers new-account creation (`web/e2e/new-account.spec.js`; run it
+with `cd web && npm run test:e2e`); everything else is manual, so each has an
+exact script below. Run them against the demo seed
 (`docker compose -f deploy/docker-compose.app.yml up -d`, then sign in with a
 demo account; the password is `PamojaDemo#2026`).
 

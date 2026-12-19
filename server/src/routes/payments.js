@@ -7,7 +7,7 @@ import { guardOtp } from '../otpGuard.js';
 import { groupOr404 } from '../services/common.js';
 import {
   allocateReceipt, approveCorrection, memberPaymentView, postToLedger, recordPaymentEntry,
-  recordReceipt, requestCorrection, resolveDifference, submitGroup, verifySubmission,
+  recordReceipt, recordProviderEvent, requestCorrection, resolveDifference, submitGroup, verifySubmission,
 } from '../services/payments.js';
 import { confirmDeposit, listCash, receiveCash, handOverCash } from '../services/cash.js';
 import { canAccessGroup, visibleGroups } from './groups.js';
@@ -88,6 +88,14 @@ router.post('/payments/receipts', asyncHandler(async (req, res) => {
   const caller = requireCaller(req);
   const result = await recordReceipt(caller, req.body);
   res.status(201).json(result);
+}));
+
+// Inbound bank/mobile-money message. A repeated provider message id is
+// deduplicated: the second delivery returns the stored event, not a new one.
+router.post('/payments/provider-events', asyncHandler(async (req, res) => {
+  const caller = requireCaller(req);
+  const result = await recordProviderEvent(caller, req.body);
+  res.status(result.duplicate ? 200 : 201).json(result);
 }));
 
 router.post('/payments/submissions/:id/verify', asyncHandler(async (req, res) => {
